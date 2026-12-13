@@ -1,0 +1,42 @@
+{
+  "mac": {
+    "markdownExtensions": ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdtxt", "mdtext"],
+    "extensions": [
+      "txt", "text", "log", "csv", "tsv", "json", "yaml", "yml", "xml", "html", "htm", "css", "js", "mjs", "cjs",
+      "py", "pyw", "rb", "php", "sh", "bash", "zsh", "c", "h", "cpp", "hpp", "cc", "java", "swift", "sql", "pl"
+    ],
+    "types": [
+      "net.daringfireball.markdown", "public.plain-text", "com.apple.log", "public.comma-separated-values-text",
+      "public.tab-separated-values-text", "public.json", "public.yaml", "public.xml", "public.html", "public.css",
+      "com.netscape.javascript-source", "public.python-script", "public.ruby-script", "public.php-script",
+      "public.shell-script", "public.c-source", "public.c-header", "public.c-plus-plus-source",
+      "public.c-plus-plus-header", "com.sun.java-source", "public.swift-source", "org.iso.sql", "public.perl-script"
+    ],
+    "importedTypes": [
+      { "id": "com.markflow.markdown-variant", "name": "Markdown Variant", "extensions": ["mdx", "rmd", "qmd"], "conformsTo": "public.plain-text" },
+      { "id": "com.microsoft.ini", "name": "INI Configuration", "extensions": ["ini"], "conformsTo": "public.plain-text" },
+      { "id": "com.markflow.config", "name": "Text Configuration", "extensions": ["conf", "cfg"], "conformsTo": "public.plain-text" },
+      { "id": "public.toml", "name": "TOML Configuration", "extensions": ["toml"], "conformsTo": "public.plain-text" },
+      { "id": "com.markflow.jsonc", "name": "JSON with Comments", "extensions": ["jsonc"], "conformsTo": "public.plain-text" },
+      { "id": "com.markflow.scss", "name": "SCSS Stylesheet", "extensions": ["scss"], "conformsTo": "public.source-code" },
+      { "id": "com.markflow.jsx", "name": "JSX Source", "extensions": ["jsx"], "conformsTo": "public.source-code" },
+      { "id": "com.microsoft.typescript", "name": "TypeScript Source", "extensions": ["tsx"], "conformsTo": "public.source-code" },
+      { "id": "com.markflow.vue", "name": "Vue Component", "extensions": ["vue"], "conformsTo": "public.source-code" },
+      { "id": "com.markflow.fish", "name": "Fish Script", "extensions": ["fish"], "conformsTo": "public.shell-script" },
+      { "id": "com.markflow.powershell", "name": "PowerShell Script", "extensions": ["ps1"], "conformsTo": "public.script" },
+      { "id": "com.markflow.csharp", "name": "C# Source", "extensions": ["cs"], "conformsTo": "public.source-code" },
+      { "id": "com.markflow.kotlin", "name": "Kotlin Source", "extensions": ["kt"], "conformsTo": "public.source-code" },
+      { "id": "com.markflow.go", "name": "Go Source", "extensions": ["go"], "conformsTo": "public.source-code" },
+      { "id": "com.markflow.rust", "name": "Rust Source", "extensions": ["rs"], "conformsTo": "public.source-code" },
+      { "id": "com.markflow.lua", "name": "Lua Script", "extensions": ["lua"], "conformsTo": "public.script" }
+    ]
+  },
+  "linux": [
+    "text/markdown", "text/x-markdown", "text/plain", "text/x-log", "text/csv", "text/tab-separated-values",
+    "application/json", "application/xml", "text/xml", "application/yaml", "application/x-yaml", "application/toml",
+    "text/html", "text/css", "text/x-scss", "text/javascript", "application/javascript", "text/jsx", "text/typescript",
+    "text/tsx", "text/x-python", "text/x-python3", "application/x-ruby", "application/x-php", "application/x-shellscript",
+    "text/x-shellscript", "text/x-csrc", "text/x-chdr", "text/x-c++src", "text/x-c++hdr", "text/x-csharp",
+    "text/x-java", "text/x-kotlin", "text/x-go", "text/rust", "text/x-swift", "application/sql", "text/x-lua", "application/x-perl"
+  ]
+}

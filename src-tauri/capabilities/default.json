@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "MarkFlow main capabilities",
+  "windows": ["*"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-position",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-set-theme",
+    "core:webview:default",
+    "core:path:default",
+    "core:menu:default",
+    "core:tray:default",
+    "dialog:default",
+    "shell:default",
+    "opener:default",
+    "clipboard-manager:default",
+    "process:default",
+    "updater:default"
+  ]
+}

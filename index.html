@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>MarkFlow</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mf-asset: https: http: asset: https://asset.localhost; media-src 'self' data: blob: mf-asset: https: http: asset: https://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: mf-asset: asset: https://asset.localhost https: http: ws: data: blob:; frame-src https: http:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/bridge/install.ts"></script>
+    <script type="module" src="/src/renderer/src/main.tsx"></script>
+  </body>
+</html>

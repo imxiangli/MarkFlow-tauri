@@ -1,0 +1,98 @@
+# MarkFlow
+
+**MarkFlow 是一款用于阅读和编辑本地 Markdown 文件的桌面应用。** 把 `README.md` 或整个笔记文件夹拖进窗口就能打开，无需导入。保存时，修改直接写回原文件。
+
+阅读时，**双击段落就能原地修改**，只有这一段会显示 Markdown 源码。写技术文档时，切到**分栏**，左边写 Markdown，右边实时预览公式和图表。
+
+[快速上手](#快速上手) · [Markdown 语法示例](docs/markdown-guide.zh-CN.md) · [快捷键](docs/shortcuts.md) · [从源码运行](#从源码运行) · [功能对齐路线图](ROADMAP.md)
+
+![MarkFlow 分栏模式，左侧是文件树，中间是 Markdown 源码，右侧实时显示 Mermaid 流程图和时序图](docs/screenshot.png)
+
+## 快速上手
+
+在欢迎页打开「Markdown 语法示例」，用窗口右上角的三个按钮切换视图。
+
+| 视图 | 适合做什么 | 在示例中试一试 |
+| --- | --- | --- |
+| **阅读** | 通读文档、随手修改 | 双击一段文字，改好后点「完成」。也可以直接勾选任务列表中的待办项。 |
+| **编辑** | 直接编辑 Markdown 源码 | 从 Excel 复制多行多列数据，粘贴到正文中，自动生成 Markdown 表格。 |
+| **分栏** | 边写边看效果 | 找到「Mermaid 流程图」，把左侧的 `A[打开文件夹]` 改成 `A[打开项目]`，右侧的流程图会随之更新。 |
+
+按 `⌘S`（macOS）或 `Ctrl+S`（Windows / Linux），就能把修改后的示例保存为自己的 `.md` 文件。
+
+## 查找和关联文档
+
+打开文件夹后，用侧边栏的「大纲」浏览当前文档的章节，用「搜索」跨文件查找正文。
+
+想直接跳到某一节，可以按 `⌘P` 或 `Ctrl+P` 调出「快速打开」。
+
+- **只记得标题**时，输入 `#快速上手`，在整个文件夹中搜索章节标题。
+- **知道文件名**时，输入 `README@快速上手`，直接跳到这份 README 的「快速上手」。
+
+常用的章节可以写成链接。例如，在笔记里写下 `[[会议纪要#待办事项]]`，阅读时点击就能跳到 `会议纪要.md` 的「待办事项」一节。
+
+## 配图与分享
+
+- 在已保存文档的源码中**粘贴截图**，MarkFlow 会把图片保存到文档旁的 `assets/` 目录，并插入相对路径链接。保存目录可在设置中更改。
+- **分栏预览**会跟随源码同步滚动，方便对照查看高亮代码、数学公式和 Mermaid、Graphviz、ECharts 图表。
+- 从「文件」菜单**导出 HTML**，对方就能用浏览器阅读。若文档引用了本地图片，分享时请一并附上并保留相对路径。当前仅 macOS 支持直接导出 PDF。
+
+## 快捷键
+
+按 `⇧⌘P` 或 `Ctrl+Shift+P` 打开命令面板，输入命令名称即可查看快捷键或执行命令。
+
+<details>
+<summary>展开常用快捷键</summary>
+
+<!-- shortcuts:start -->
+| 命令 | macOS | Windows / Linux |
+| --- | --- | --- |
+| 快速打开… | ⌘P | Ctrl+P |
+| 命令面板… | ⇧⌘P | Ctrl+Shift+P |
+| 跳转到标题… | ⌘R | Ctrl+R |
+| 跳转到行… | ⌃G | Ctrl+G |
+| 在文件夹中搜索 | ⇧⌘F | Ctrl+Shift+F |
+| 查找 | ⌘F | Ctrl+F |
+| 替换… | ⌥⌘F | Ctrl+H |
+| 保存 | ⌘S | Ctrl+S |
+| 切换阅读/编辑 | ⌥⌘E | Ctrl+Alt+E |
+| 阅读模式 | ⌥⌘1 | Ctrl+Alt+1 或 Alt+Shift+1 |
+| 编辑模式 | ⌥⌘2 | Ctrl+Alt+2 或 Alt+Shift+2 |
+| 分栏模式 | ⌥⌘3 | Ctrl+Alt+3 或 Alt+Shift+3 |
+| 切换侧边栏 | ⌘\\ 或 ⌘K ⌘B | Ctrl+\\ 或 Ctrl+K Ctrl+B |
+| 专注模式 | ⌃⇧⌘F | Shift+F11 |
+| 加粗 | ⌘B | Ctrl+B |
+| 斜体 | ⌘I | Ctrl+I |
+| 超链接 | ⌥⌘K | Ctrl+Alt+K |
+| 行内代码 | ⌃\` | Ctrl+\` |
+| 标题 1–6 | ⌃⌘1 … ⌃⌘6 | Ctrl+1 … Ctrl+6 |
+| 选中下一个相同项 | ⌘D | Ctrl+D |
+| 拆分为多行光标 | ⇧⌘L | Ctrl+Shift+L |
+| 复制行 / 选区 | ⇧⌘D | Ctrl+Shift+D |
+| 上移行 | ⌃⌘↑ | Ctrl+Shift+Up |
+| 下移行 | ⌃⌘↓ | Ctrl+Shift+Down |
+| 切换注释 | ⌘/ | Ctrl+/ |
+| 转为大写 | ⌘K ⌘U | Ctrl+K Ctrl+U |
+| 后退 | ⌃- | Alt+- |
+| 添加 / 取消书签 | ⌘F2 | Ctrl+F2 |
+| 下一个标签页 | ⌥⌘→ 或 ⇧⌘\] 或 ⌃⇥ | Ctrl+PageDown 或 Ctrl+Tab |
+
+完整列表见 [docs/shortcuts.md](docs/shortcuts.md)，也可以按 ⇧⌘P / Ctrl+Shift+P 打开命令面板查看。
+<!-- shortcuts:end -->
+
+</details>
+
+## 从源码运行
+
+准备好 Node.js（推荐 24）、npm 和 Rust，并按 [Tauri 2 前置要求](https://v2.tauri.app/zh-cn/start/prerequisites/) 安装对应系统的依赖。在项目根目录执行以下命令启动桌面应用。
+
+```sh
+npm ci
+npm run tauri dev
+```
+
+如需生成安装包，运行 `npm run tauri build`，构建产物位于 `src-tauri/target/release/bundle/`。
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。第三方依赖的许可信息见 [第三方声明](THIRD_PARTY_NOTICES.md)。
