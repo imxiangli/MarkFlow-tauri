@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { DEFAULT_SETTINGS, type FileVersion, type LineEnding, type Platform, type RecentItem, type Settings, type TextEncoding, type TreeNode, type ViewMode } from '@shared/types'
 import type { Locale } from '@shared/i18n'
 import type { UpdateState } from '@shared/update'
+import type { FileView } from '@/lib/fileView'
 import type { Heading } from '@/markdown/md'
 
 /** markdown / text open in the editor; image and binary files get a viewer instead. */
@@ -12,6 +13,7 @@ export interface Tab {
   path: string | null
   name: string
   kind: TabKind
+  view: FileView
   content: string
   saved: string
   mtime: number
@@ -92,8 +94,8 @@ export interface AppState {
   activeId: string | null
   closedPaths: string[]
 
-  viewMode: ViewMode
-  lastEditMode: 'edit' | 'split'
+  /** Temporarily render an editor-only tab for export without changing its preference. */
+  exportPreviewId: string | null
   sidebarVisible: boolean
   sidebarPanel: SidebarPanel
 
@@ -144,8 +146,7 @@ export const useStore = create<AppState>(() => ({
   activeId: null,
   closedPaths: [],
 
-  viewMode: 'preview',
-  lastEditMode: 'split',
+  exportPreviewId: null,
   sidebarVisible: false,
   sidebarPanel: 'files',
 
@@ -175,6 +176,13 @@ export const setState = useStore.setState
 
 export function activeTab(state: AppState = getState()): Tab | null {
   return state.tabs.find((t) => t.id === state.activeId) ?? null
+}
+
+export function activeViewMode(state: AppState = getState()): ViewMode {
+  const tab = activeTab(state)
+  if (!tab) return state.settings.viewMode
+  if (tab.kind === 'text' || tab.large) return 'edit'
+  return state.exportPreviewId === tab.id ? 'preview' : tab.view.mode
 }
 
 /** Tabs whose content lives in the editor (as opposed to the image / binary viewers). */

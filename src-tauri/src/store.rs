@@ -52,7 +52,7 @@ impl Default for Settings {
             minimap: true,
             auto_save: false,
             sync_scroll: true,
-            show_all_files: false,
+            show_all_files: true,
             show_hidden_files: false,
             open_parent_folder: false,
             restore_session: true,
@@ -266,6 +266,16 @@ impl Store {
             eprintln!("Cannot persist preferences: {e}");
         }
     }
+}
+
+#[test]
+fn file_tree_shows_all_files_by_default_and_respects_opt_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().into());
+    assert!(store.settings().show_all_files);
+    assert!(!store.settings().show_hidden_files);
+    store.set_settings(serde_json::json!({ "showAllFiles": false }));
+    assert!(!Store::new(dir.path().into()).settings().show_all_files);
 }
 
 #[test]

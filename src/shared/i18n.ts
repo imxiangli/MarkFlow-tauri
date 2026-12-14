@@ -133,7 +133,7 @@ const zh = {
   'sidebar.collapseAll': '全部折叠',
   'sidebar.showAllFiles': '显示所有文件',
   'sidebar.markdownOnly': '只显示 Markdown 文件',
-  'sidebar.emptyFolder': '此文件夹中没有 Markdown 文件',
+  'sidebar.emptyFolder': '此文件夹中没有可显示的文件',
   'sidebar.noOutline': '当前文档没有标题',
   'sidebar.closeFolder': '关闭文件夹',
 
@@ -640,7 +640,7 @@ const en: Record<MessageKey, string> = {
   'sidebar.collapseAll': 'Collapse All',
   'sidebar.showAllFiles': 'Show All Files',
   'sidebar.markdownOnly': 'Show Markdown Files Only',
-  'sidebar.emptyFolder': 'No Markdown files in this folder',
+  'sidebar.emptyFolder': 'No files to display in this folder',
   'sidebar.noOutline': 'This document has no headings',
   'sidebar.closeFolder': 'Close Folder',
 

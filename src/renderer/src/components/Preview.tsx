@@ -18,7 +18,7 @@ import {
 import { renderMarkdown } from '@/markdown/md'
 import { patchPreview, renderPendingDiagrams, type SourceBlock } from '@/markdown/preview-dom'
 import type { DiagramContext } from '@/markdown/diagrams'
-import { activeTab, getState, resolvedTheme, setState, toast, useStore } from '@/store'
+import { activeTab, activeViewMode, getState, resolvedTheme, setState, toast, useStore } from '@/store'
 import { BlockEditor } from './BlockEditor'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { clipboardKey, copyImage, revealLabel, spliceLines, tableItems } from '@/editor/contextMenu'
@@ -111,7 +111,7 @@ export function Preview({ visible }: { visible: boolean }) {
   const plantumlEnabled = useStore((s) => s.settings.enablePlantUML)
   const plantumlServer = useStore((s) => s.settings.plantumlServer)
   const dblclickToEdit = useStore((s) => s.settings.dblclickToEdit)
-  const viewMode = useStore((s) => s.viewMode)
+  const viewMode = useStore(activeViewMode)
   const reveal = useStore((s) => s.reveal)
   const [renderSeq, setRenderSeq] = useState(0)
   const [sourceSeq, setSourceSeq] = useState(0)
@@ -512,12 +512,12 @@ export function Preview({ visible }: { visible: boolean }) {
   const onDoubleClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement
     if (target.closest('a, input, button, .mf-diagram-svg, img, summary')) return
-    if (getState().viewMode === 'split') {
+    if (activeViewMode() === 'split') {
       const el = target.closest<HTMLElement>('[data-line]')
       if (el) editorBridge.revealLine(Number(el.getAttribute('data-line')), { focus: true })
       return
     }
-    if (getState().viewMode !== 'preview' || !getState().settings.dblclickToEdit) return
+    if (activeViewMode() !== 'preview' || !getState().settings.dblclickToEdit) return
     const block = topBlockOf(target, bodyRef.current)
     if (block) startEdit(blockStartOf(block), { x: e.clientX, y: e.clientY })
   }
@@ -613,7 +613,7 @@ export function Preview({ visible }: { visible: boolean }) {
     const block = tabNow.kind === 'markdown' ? topBlockOf(target, body) : null
     if (block && !editingRef.current) {
       const start = blockStartOf(block)
-      const mode = getState().viewMode
+      const mode = activeViewMode()
       const shown = !!sourceToggles.get(tabNow.id)?.has(start)
       items.push(
         { separator: true },

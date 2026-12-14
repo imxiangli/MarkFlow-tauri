@@ -728,14 +728,13 @@ pub async fn mf_update_install(app: AppHandle) -> Result<(), String> {
 // Dialog commands
 #[tauri::command]
 pub async fn mf_show_open_file(app: AppHandle, default_path: Option<String>) -> Result<Option<Vec<String>>, String> {
-    use tauri_plugin_dialog::DialogExt;
-    let file = app
-        .dialog()
-        .file()
-        .set_directory(default_path.unwrap_or_default())
-        .add_filter("Markdown", &["md", "markdown", "mdx", "qmd", "rmd"])
+    let picker = app.dialog().file().set_directory(default_path.unwrap_or_default());
+    // macOS merges filters into one allowlist. Leave it unrestricted there.
+    #[cfg(not(target_os = "macos"))]
+    let picker = picker
         .add_filter("All files", &["*"])
-        .blocking_pick_files();
+        .add_filter("Markdown", &["md", "markdown", "mdx", "qmd", "rmd"]);
+    let file = picker.blocking_pick_files();
     Ok(file.map(|files| files.into_iter().map(|f| f.to_string()).collect()))
 }
 

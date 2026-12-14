@@ -28,7 +28,7 @@ import { t, useT } from '@/lib/i18n'
 import { basename, dirname, isAbsolute, relative } from '@/lib/path'
 import { isNavigating, recordJumpFromLine } from '@/lib/navHistory'
 import { onEditorScroll, setDriver } from '@/lib/scrollSync'
-import { activeTab, getState, isEditable, setState, toast, updateTab, useStore, type Tab } from '@/store'
+import { activeTab, activeViewMode, getState, isEditable, setState, toast, updateTab, useStore, type Tab } from '@/store'
 import { largeDocs } from '@/lib/largeFile'
 import { isImageFile } from '@shared/constants'
 
@@ -261,8 +261,7 @@ export function EditorPane({ visible }: { visible: boolean }) {
     if (!reveal || !visible || reveal.seq === handledReveal.current || reveal.tabId !== tabId) return
     if (reveal.line === undefined) return
     handledReveal.current = reveal.seq
-    const s = getState()
-    const focus = s.viewMode === 'edit' || activeTab(s)?.kind === 'text'
+    const focus = activeViewMode() === 'edit'
     requestAnimationFrame(() =>
       editorBridge.revealLine(reveal.line!, { focus, column: reveal.column, length: reveal.length })
     )

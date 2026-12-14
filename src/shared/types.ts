@@ -55,7 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   minimap: true,
   autoSave: false,
   syncScroll: true,
-  showAllFiles: false,
+  showAllFiles: true,
   showHiddenFiles: false,
   openParentFolder: false,
   restoreSession: true,

@@ -15,6 +15,7 @@
     "test:update": "node --test tests/update.test.ts tests/release.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:md": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/markdown.test.ts",
+    "test:views": "node --test tests/fileView.test.ts",
     "docs:shortcuts": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/gen-shortcuts.mjs",
     "test:keys": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/shortcuts.test.ts",
     "test:text": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/textfile.test.ts",

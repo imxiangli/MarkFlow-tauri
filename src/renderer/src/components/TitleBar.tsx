@@ -6,7 +6,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Columns2, Eye, PanelLeft, PenLi
 import { activate, closeTab, closeTabs, newFile, setViewMode, toggleSidebar } from '@/actions'
 import { useT } from '@/lib/i18n'
 import { dirname, relative } from '@/lib/path'
-import { activeTab, getState, isDirty, isNewDocument, setState, useStore, type Tab } from '@/store'
+import { activeTab, activeViewMode, getState, isDirty, isNewDocument, setState, useStore, type Tab } from '@/store'
 import { openContextMenu, useDropdownMenu } from './ContextMenu'
 import { FileIcon } from './FileIcon'
 
@@ -232,7 +232,7 @@ function TabBar({ compact = false }: { compact?: boolean }) {
 
 function ViewSwitch() {
   const t = useT()
-  const mode = useStore((s) => s.viewMode)
+  const mode = useStore(activeViewMode)
   const kind = useStore((s) => activeTab(s)?.kind)
   const disabled = !kind || kind !== 'markdown'
   const items = [

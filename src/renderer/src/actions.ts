@@ -15,6 +15,7 @@ import { previewTopLine } from '@/lib/scrollSync'
 import { LargeDecodeError, largeDocs, loadLargeDoc, saveLargeDoc } from '@/lib/largeFile'
 import { canStash, discardBackups, settleBackups, stashBackups } from '@/lib/backup'
 import { hashString } from '@/lib/hash'
+import { initialView, moveFileViews, rememberView, selectView } from '@/lib/fileView'
 import { t } from '@/lib/i18n'
 import { basename, dirname, fileUrlToPath, isInside, join, resolve, samePath } from '@/lib/path'
 import { slugify } from '@/markdown/md'
@@ -22,6 +23,7 @@ import guideZh from '../../../docs/markdown-guide.zh-CN.md?raw'
 import guideEn from '../../../docs/markdown-guide.en.md?raw'
 import {
   activeTab,
+  activeViewMode,
   getState,
   isDirty,
   isEditable,
@@ -154,6 +156,7 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Ta
     path,
     name: basename(path),
     kind,
+    view: initialView(kind === 'markdown' ? path : null, getState().settings.viewMode),
     content: '',
     saved: '',
     mtime: 0,
@@ -303,6 +306,7 @@ export function newUntitled(
     path: null,
     name: name ?? `${t('common.untitled')}-${++untitledSeq}.md`,
     ...type,
+    view: selectView(getState().settings.viewMode),
     content,
     saved: builtin ? content : '',
     mtime: 0,
@@ -316,9 +320,8 @@ export function newUntitled(
 
 export function newFile(): void {
   // Starts as Markdown, but its type follows what's typed or pasted until one is chosen.
-  newUntitled('', undefined, false, { kind: 'markdown', autoType: true }, true)
-  const s = getState()
-  if (s.viewMode === 'preview') setViewMode(s.lastEditMode)
+  const tab = newUntitled('', undefined, false, { kind: 'markdown', autoType: true }, true)
+  if (tab.view.mode === 'preview') setViewMode(tab.view.lastEditMode)
   setTimeout(() => editorBridge.focus(), 50)
 }
 
@@ -463,6 +466,7 @@ export async function saveTab(id: string, opts: { saveAs?: boolean; quiet?: bool
     syncWatchedFiles()
     // Do not let a close/quit discard edits made while saving.
     const current = getState().tabs.find((x) => x.id === id)
+    if (changedPath && current?.kind === 'markdown' && !current.large) rememberView(path, current.view)
     if (current && isDirty(current)) return false
     if (!opts.quiet) toast(t('toast.saved', { name: basename(path) }), 'success', 1600)
     return true
@@ -640,6 +644,7 @@ export async function restoreBackups(
           path: b.path,
           name: b.name,
           kind: b.kind,
+          view: initialView(b.kind === 'markdown' ? b.path : null, getState().settings.viewMode),
           language: b.language,
           content: b.content,
           saved: '',
@@ -845,12 +850,11 @@ function applyDocumentType(tab: Tab, type: string, extra: Partial<Tab> = {}): vo
   updateTab(tab.id, {
     name: nameForType(tab.name, type),
     kind: markdown ? 'markdown' : 'text',
+    // Type detection can finish after another tab has been activated.
+    view: markdown ? selectView(tab.view.lastEditMode) : tab.view,
     language: markdown ? undefined : type,
     ...extra
   })
-  const s = getState()
-  // Like a freshly created Markdown document, it opens for writing.
-  if (markdown && s.viewMode === 'preview') setViewMode(s.lastEditMode)
 }
 
 /** Waits for a pause in typing so the type doesn't flicker while a word is half written. */
@@ -922,9 +926,9 @@ export async function createEntry(dir: string, name: string, type: 'file' | 'dir
   toggleExpanded(dir, true)
   await refreshTree()
   if (type === 'file') {
-    await openFile(path)
-    const s = getState()
-    if (s.viewMode === 'preview') setViewMode(s.lastEditMode)
+    const tab = await openFile(path)
+    if (!tab || tab.id !== getState().activeId) return
+    if (tab.kind === 'markdown' && tab.view.mode === 'preview') setViewMode(tab.view.lastEditMode)
     setTimeout(() => editorBridge.focus(), 80)
   }
 }
@@ -940,6 +944,7 @@ export async function renameEntry(path: string, newName: string): Promise<void> 
     toast(/EEXIST/.test(msg) ? t('toast.nameExists', { name }) : t('toast.renameFailed', { msg }), 'error')
     return
   }
+  moveFileViews(path, target)
   setState((s) => ({
     tabs: s.tabs.map((tab) => {
       if (!tab.path || !isInside(tab.path, path)) return tab
@@ -970,6 +975,7 @@ export async function deleteEntry(path: string): Promise<void> {
     toast(errMsg(e), 'error')
     return
   }
+  moveFileViews(path, null)
   for (const tab of getState().tabs.filter((x) => x.path && isInside(x.path, path))) {
     if (isDirty(tab)) updateTab(tab.id, { deleted: true })
     else await closeTab(tab.id, true)
@@ -1069,13 +1075,20 @@ export async function followLink(href: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 export function setViewMode(mode: ViewMode): void {
-  if (mode !== 'edit' && activeTab()?.large) toast(t('large.noPreview'))
-  setState((s) => ({ viewMode: mode, lastEditMode: mode === 'preview' ? s.lastEditMode : mode }))
+  const tab = activeTab()
+  if (tab?.kind !== 'markdown') return
+  if (tab.large) {
+    if (mode !== 'edit') toast(t('large.noPreview'))
+    return
+  }
+  const view = selectView(mode, tab.view)
+  updateTab(tab.id, { view })
+  if (tab.path) rememberView(tab.path, view)
 }
 
 export function toggleViewMode(): void {
-  const s = getState()
-  setViewMode(s.viewMode === 'preview' ? s.lastEditMode : 'preview')
+  const tab = activeTab()
+  if (tab) setViewMode(tab.view.mode === 'preview' ? tab.view.lastEditMode : 'preview')
 }
 
 export async function updateSettings(partial: Partial<Settings>): Promise<void> {
@@ -1177,9 +1190,8 @@ export function registerPreviewWaiter(fn: (() => Promise<void>) | null): void {
 
 async function withPreviewVisible<T>(fn: () => Promise<T>, light = false): Promise<T> {
   flushPendingEdits()
-  const s = getState()
-  const restore = s.viewMode === 'edit' ? 'edit' : null
-  if (restore) setViewMode('preview')
+  const tab = activeTab()
+  if (tab?.view.mode === 'edit') setState({ exportPreviewId: tab.id })
   if (light) setState({ forceLight: true })
   let timeout = 0
   try {
@@ -1194,7 +1206,7 @@ async function withPreviewVisible<T>(fn: () => Promise<T>, light = false): Promi
   } finally {
     clearTimeout(timeout)
     if (light) setState({ forceLight: false })
-    if (restore) setViewMode(restore)
+    if (getState().exportPreviewId === tab?.id) setState({ exportPreviewId: null })
   }
 }
 
@@ -1277,7 +1289,7 @@ export function targetEditorView(): EditorView | null {
   const s = getState()
   const tab = activeTab(s)
   if (!tab || !isEditable(tab) || editorBridge.currentTabId !== tab.id) return null
-  if (tab.kind === 'text' || s.viewMode !== 'preview') return editorBridge.view
+  if (activeViewMode(s) !== 'preview') return editorBridge.view
   return null
 }
 
@@ -1330,7 +1342,7 @@ setLocationProvider((tabId) => {
   const s = getState()
   const tab = s.tabs.find((x) => x.id === tabId)
   if (!tab || !isEditable(tab)) return null
-  if (tab.kind === 'markdown' && s.viewMode === 'preview') return Math.floor(previewTopLine())
+  if (activeViewMode(s) === 'preview') return Math.floor(previewTopLine())
   const view = editorBridge.view
   if (view && editorBridge.currentTabId === tabId) return view.state.doc.lineAt(view.state.selection.main.head).number - 1
   return null
@@ -1351,7 +1363,7 @@ function runBookmark(cmd: 'bookmark-toggle' | 'bookmark-next' | 'bookmark-prev' 
   const tab = activeTab(s)
   const view = editorBridge.view
   if (!tab || !isEditable(tab) || !view || editorBridge.currentTabId !== tab.id) return
-  const reading = tab.kind === 'markdown' && s.viewMode === 'preview'
+  const reading = activeViewMode(s) === 'preview'
   if (cmd === 'bookmark-toggle') {
     if (reading) editorBridge.revealLine(Math.floor(previewTopLine()))
     toggleBookmark(view)
@@ -1389,7 +1401,7 @@ function runFind(cmd: 'find-next' | 'find-prev' | 'replace' | 'use-selection-fin
   if (!tab || tab.kind !== 'markdown') return
   if (cmd === 'replace') {
     // Replacing needs the source: switch to editing and open the replace field.
-    setViewMode(s.lastEditMode)
+    setViewMode(tab.view.lastEditMode)
     setTimeout(() => editorBridge.view && openReplace(editorBridge.view), 60)
     return
   }
@@ -1527,9 +1539,9 @@ export function runMenuCommand(cmd: MenuCommand): void {
     case 'quick-open':
       return setState({ palette: '' })
     case 'find': {
-      const tab = activeTab(s)
-      const editorVisible = tab && isEditable(tab) && (s.viewMode !== 'preview' || tab.kind === 'text')
-      if (editorVisible && (editorBridge.hasFocus() || s.viewMode === 'edit' || tab.kind === 'text')) editorBridge.openSearch()
+      const mode = activeViewMode(s)
+      const editorVisible = isEditable(activeTab(s)) && mode !== 'preview'
+      if (editorVisible && (editorBridge.hasFocus() || mode === 'edit')) editorBridge.openSearch()
       else setState({ findOpen: true })
       return
     }

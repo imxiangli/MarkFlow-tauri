@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { openPaths, updateSettings } from '@/actions'
 import { useT } from '@/lib/i18n'
-import { activeTab, useStore } from '@/store'
+import { activeTab, activeViewMode, useStore } from '@/store'
 import { Banner } from './components/Banner'
 import { BinaryViewer, LargeFileLoading } from './components/BinaryViewer'
 import { ContextMenuHost } from './components/ContextMenu'
@@ -41,7 +41,7 @@ function useDrag(onMove: (dx: number, start: number) => void, onEnd: () => void,
 
 function Workspace() {
   const tab = useStore((s) => activeTab(s))
-  const viewMode = useStore((s) => s.viewMode)
+  const viewMode = useStore(activeViewMode)
   const splitRatio = useStore((s) => s.settings.splitRatio)
   const findOpen = useStore((s) => s.findOpen)
   const panesRef = useRef<HTMLDivElement>(null)
@@ -59,9 +59,7 @@ function Workspace() {
       ? kind
       : tab.loading !== undefined
         ? 'loading'
-        : kind === 'text' || tab.large
-          ? 'edit'
-          : viewMode
+        : viewMode
   const showEditor = mode === 'edit' || mode === 'split'
   const showPreview = mode === 'preview' || mode === 'split'
 

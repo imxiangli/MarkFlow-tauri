@@ -4,7 +4,7 @@ import { COMMON_TYPES, PLAIN_TEXT, documentType, tabLanguage } from '@/editor/la
 import { formatSize } from '@/lib/fileTypes'
 import { t as translate, useT } from '@/lib/i18n'
 import { relative } from '@/lib/path'
-import { activeTab, isDirty, isEditable, isNewDocument, setState, useStore, type Tab } from '@/store'
+import { activeTab, activeViewMode, isDirty, isEditable, isNewDocument, setState, useStore, type Tab } from '@/store'
 import { ENCODING_LABELS } from '@shared/constants'
 import type { LineEnding, TextEncoding } from '@shared/types'
 import { openContextMenu, type MenuItem } from './ContextMenu'
@@ -115,7 +115,7 @@ export function StatusBar() {
   const tab = useStore((s) => activeTab(s))
   const root = useStore((s) => s.root)
   const cursor = useStore((s) => s.cursor)
-  const viewMode = useStore((s) => s.viewMode)
+  const viewMode = useStore(activeViewMode)
   const docLines = useStore((s) => s.docLines)
   const content = useDeferredValue(isEditable(tab) ? (tab?.content ?? '') : '')
   const stats = useMemo(() => countWords(content), [content])
@@ -127,7 +127,7 @@ export function StatusBar() {
         <UpdateIndicator />
       </footer>
     )
-  const showCursor = tab.kind === 'text' || (tab.kind === 'markdown' && (viewMode !== 'preview' || !!tab.large))
+  const showCursor = isEditable(tab) && viewMode !== 'preview'
   const location = tab.path ? (root && tab.path.startsWith(root) ? relative(root, tab.path) : tab.path) : tab.name
   return (
     <footer className="statusbar">

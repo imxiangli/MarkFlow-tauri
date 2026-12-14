@@ -22,7 +22,7 @@ import { startBackups } from './lib/backup'
 import { installShortcuts } from './lib/shortcuts'
 import { startTheme } from './lib/theme'
 import { configureScrollSync } from './lib/scrollSync'
-import { getState, setState } from './store'
+import { activeViewMode, getState, setState } from './store'
 import { samePath } from './lib/path'
 
 async function bootstrap(): Promise<void> {
@@ -35,16 +35,14 @@ async function bootstrap(): Promise<void> {
     homeDir: init.homeDir,
     isPackaged: init.isPackaged,
     systemLocale: init.locale,
-    recent: init.recent,
-    viewMode: init.settings.viewMode,
-    lastEditMode: init.settings.viewMode === 'edit' ? 'edit' : 'split'
+    recent: init.recent
   })
   applySettings(init.settings)
   document.documentElement.lang = getState().locale
   startTheme()
   configureScrollSync(() => {
     const s = getState()
-    return s.settings.syncScroll && s.viewMode === 'split'
+    return s.settings.syncScroll && activeViewMode(s) === 'split'
   })
 
   api.onSettingsChanged((settings) => {

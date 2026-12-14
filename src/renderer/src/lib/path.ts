@@ -50,7 +50,9 @@ export function join(...parts: string[]): string {
   const filtered = parts.filter((p) => p !== '')
   if (!filtered.length) return '.'
   const sep = sepOf(filtered[0])
-  return normalize(filtered.join(sep))
+  // Joining a name to the POSIX root must not turn it into a //server/share path.
+  const joined = filtered.join(sep)
+  return normalize(filtered[0] === '/' ? joined.replace(/^\/+/, '/') : joined)
 }
 
 export function resolve(base: string, p: string): string {
@@ -104,12 +106,14 @@ export function isInside(child: string, parent: string): boolean {
   return cc === pp || cc.startsWith(pp + '/') || cc.startsWith(pp + '\\')
 }
 
+/** Use the same identity for open tabs and persisted file preferences. */
+export function pathKey(path: string): string {
+  const normalized = normalize(path)
+  return isWindowsPath(path) || navigatorIsMac() ? normalized.toLowerCase() : normalized
+}
+
 export function samePath(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return false
-  const insensitive = isWindowsPath(a) || navigatorIsMac()
-  const na = normalize(a)
-  const nb = normalize(b)
-  return insensitive ? na.toLowerCase() === nb.toLowerCase() : na === nb
+  return !!a && !!b && pathKey(a) === pathKey(b)
 }
 
 function navigatorIsMac(): boolean {
