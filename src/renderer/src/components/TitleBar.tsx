@@ -104,7 +104,7 @@ function TabItem({ tab, active, onDragStart, onDrop }: { tab: Tab; active: boole
   )
 }
 
-function TabBar() {
+function TabBar({ compact = false }: { compact?: boolean }) {
   const t = useT()
   const tabs = useStore((s) => s.tabs)
   const activeId = useStore((s) => s.activeId)
@@ -180,6 +180,7 @@ function TabBar() {
 
   return (
     <div className="tabbar separate">
+      {compact && <SidebarToggle />}
       <div className="tab-controls" onMouseDown={(e) => e.preventDefault()}>
         <button className="icon-btn" title={t('menu.prevTab')} disabled={!previous} onClick={() => previous && activate(previous.id)}>
           <ChevronLeft size={16} />
@@ -224,6 +225,7 @@ function TabBar() {
           <ChevronDown size={16} />
         </button>
       </div>
+      {compact && <ViewControls />}
     </div>
   )
 }
@@ -245,6 +247,8 @@ function ViewSwitch() {
           key={x.id}
           className={mode === x.id ? 'active' : ''}
           title={x.label}
+          aria-label={x.label}
+          aria-pressed={mode === x.id}
           disabled={disabled}
           onClick={() => setViewMode(x.id)}
         >
@@ -304,32 +308,51 @@ function dragWindow(e: React.MouseEvent) {
   window.addEventListener('mouseup', up)
 }
 
-export function TitleBar() {
+function SidebarToggle() {
   const t = useT()
+  const visible = useStore((s) => s.sidebarVisible)
+  return (
+    <button
+      className={`icon-btn${visible ? ' on' : ''}`}
+      title={t('view.toggleSidebar')}
+      aria-pressed={visible}
+      onClick={() => toggleSidebar()}
+    >
+      <PanelLeft size={16} />
+    </button>
+  )
+}
+
+function ViewControls() {
+  const t = useT()
+  return (
+    <>
+      <ViewSwitch />
+      <button className="icon-btn" title={t('view.settings')} onClick={() => setState({ settingsOpen: true })}>
+        <Settings size={18} />
+      </button>
+    </>
+  )
+}
+
+export function TitleBar() {
   const platform = useStore((s) => s.platform)
-  const sidebarVisible = useStore((s) => s.sidebarVisible)
   const documentTitle = useStore((s) => activeTab(s)?.name)
+  // Windows already provides a native document title and window controls.
+  if (platform === 'win32') return <TabBar compact />
+
   return (
     <>
       <header
         className={`titlebar${platform === 'darwin' ? ' mac' : ''}`}
         onMouseDown={platform === 'darwin' ? dragWindow : undefined}
       >
-        <button
-          className={`icon-btn${sidebarVisible ? ' on' : ''}`}
-          title={t('view.toggleSidebar')}
-          onClick={() => toggleSidebar()}
-        >
-          <PanelLeft size={16} />
-        </button>
+        <SidebarToggle />
         {platform === 'darwin' && <div className="titlebar-drag-region" />}
         <div className="titlebar-document">
           <span>{documentTitle || 'MarkFlow'}</span>
         </div>
-        <ViewSwitch />
-        <button className="icon-btn" title={t('view.settings')} onClick={() => setState({ settingsOpen: true })}>
-          <Settings size={18} />
-        </button>
+        <ViewControls />
       </header>
       <TabBar />
     </>

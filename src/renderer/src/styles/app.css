@@ -114,16 +114,19 @@ body.window-dragging .statusbar {
   width: 26px;
   height: 26px;
 }
-.titlebar .view-switch {
+.titlebar .view-switch,
+.tabbar .view-switch {
   height: 26px;
   padding: 2px;
   box-sizing: border-box;
 }
-.titlebar .view-switch button {
+.titlebar .view-switch button,
+.tabbar .view-switch button {
   height: 22px;
   padding: 0 8px;
 }
-.titlebar .view-switch button.active {
+.titlebar .view-switch button.active,
+.tabbar .view-switch button.active {
   box-shadow: none;
 }
 
@@ -178,6 +181,14 @@ body.window-dragging .statusbar {
   gap: 4px;
   padding-inline: 6px;
   background: var(--tabbar-bg);
+}
+.tabbar > .view-switch {
+  margin-left: 4px;
+}
+.tabbar > .icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
 }
 .tab-controls {
   display: flex;
