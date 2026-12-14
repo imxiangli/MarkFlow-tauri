@@ -1816,7 +1816,6 @@ html.mf-print-export .toasts,
 html.mf-print-export .context-menu,
 html.mf-print-export .mf-code-tools,
 html.mf-print-export .mf-anchor,
-html.mf-print-export .block-tools,
 html.mf-print-export .preview-add-wrap,
 html.mf-print-export .mf-block-source,
 html.mf-print-export .mf-block-editor-host,
@@ -1878,7 +1877,6 @@ html.mf-print-export .preview-scroll .markdown-body {
   .context-menu,
   .mf-code-tools,
   .mf-anchor,
-  .block-tools,
   .preview-add-wrap,
   .mf-block-source,
   .mf-block-editor-host,
@@ -1986,41 +1984,7 @@ html.mf-print-export .preview-scroll .markdown-body {
   }
 }
 
-/* ---------------- reading-mode block tools ---------------- */
-
-.block-tools {
-  position: absolute;
-  z-index: 6;
-  display: flex;
-  gap: 1px;
-  padding: 2px;
-  transform: translate(-100%, -55%);
-  background: var(--panel-bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
-  animation: fade-in 0.1s ease-out;
-}
-.block-tools button {
-  width: 26px;
-  height: 24px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-.block-tools button:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.block-tools button.on {
-  background: var(--active);
-  color: var(--accent);
-}
+/* ---------------- reading-mode block editing ---------------- */
 
 .preview-add-wrap {
   margin: -24vh auto 0;

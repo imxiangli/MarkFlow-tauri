@@ -1,7 +1,7 @@
 import { copyText } from '@/lib/clipboard'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Code2, Copy, Crosshair, Eye, Maximize2, PenLine, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { followLink, openWikilink, registerBlockEditFlush, registerPreviewWaiter, updateContent } from '@/actions'
 import { editorBridge } from '@/editor/bridge'
 import { toggleTaskInSource } from '@/editor/commands'
@@ -56,13 +56,6 @@ interface EditState {
   hidden: HTMLElement[]
 }
 
-interface HoverState {
-  start: number
-  top: number
-  left: number
-  zoomable: boolean
-}
-
 /** The top-level element (rendered block or its source view) that contains `node`. */
 function topBlockOf(node: Element | null, body: HTMLElement | null): HTMLElement | null {
   let el = node as HTMLElement | null
@@ -112,13 +105,11 @@ export function Preview({ visible }: { visible: boolean }) {
   const root = useStore((s) => s.root)
   const plantumlEnabled = useStore((s) => s.settings.enablePlantUML)
   const plantumlServer = useStore((s) => s.settings.plantumlServer)
-  const dblclickToEdit = useStore((s) => s.settings.dblclickToEdit)
   const viewMode = useStore(activeViewMode)
   const reveal = useStore((s) => s.reveal)
   const [renderSeq, setRenderSeq] = useState(0)
   const [sourceSeq, setSourceSeq] = useState(0)
   const [editing, setEditing] = useState<EditState | null>(null)
-  const [hover, setHover] = useState<HoverState | null>(null)
   const editingRef = useRef<EditState | null>(null)
   const editorText = useRef<() => string>(() => '')
   const rendered = useRef<{ tabId: string; key: string; content: string } | null>(null)
@@ -174,7 +165,6 @@ export function Preview({ visible }: { visible: boolean }) {
     bodyRef.current?.replaceChildren()
     headingEls.current = []
     blocksRef.current = []
-    setHover(null)
     invalidateAnchors()
     setState({ headings: [], activeHeading: null })
   }, [tabId, tabCount])
@@ -244,7 +234,6 @@ export function Preview({ visible }: { visible: boolean }) {
       rendered.current = { tabId, key, content }
       headingEls.current = [...body.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]')]
       setState({ headings })
-      setHover(null)
       invalidateAnchors()
       if (switching) scroller.scrollTop = scrollPositions.get(tabId) ?? 0
       setRenderSeq((n) => n + 1)
@@ -384,7 +373,6 @@ export function Preview({ visible }: { visible: boolean }) {
     hidden.forEach((el) => (el.style.display = 'none'))
     const cursor = hint ? caretHint(original, hint.x, hint.y) : -1
     window.getSelection()?.removeAllRanges()
-    setHover(null)
     setEditing({ tabId: current.id, range, original, cursor, append: false, host, hidden })
   }
 
@@ -395,7 +383,6 @@ export function Preview({ visible }: { visible: boolean }) {
     const host = document.createElement('div')
     host.className = 'mf-block-editor-host'
     body.appendChild(host)
-    setHover(null)
     setEditing({ tabId: current.id, range: { start: 0, end: 0 }, original: '', cursor: -1, append: true, host, hidden: [] })
     requestAnimationFrame(() => host.scrollIntoView({ block: 'nearest' }))
   }
@@ -460,28 +447,6 @@ export function Preview({ visible }: { visible: boolean }) {
     }
     if (!current && headingEls.current.length) current = headingEls.current[0].id
     if (getState().activeHeading !== current) setState({ activeHeading: current })
-  }
-
-  const onMouseMove = (e: React.MouseEvent) => {
-    if (editingRef.current) return
-    const target = e.target as HTMLElement
-    if (target.closest('.block-tools')) return
-    const scroller = scrollRef.current
-    const block = topBlockOf(target, bodyRef.current)
-    if (!block || !scroller) {
-      if (hover) setHover(null)
-      return
-    }
-    const start = blockStartOf(block)
-    if (hover?.start === start) return
-    const sr = scroller.getBoundingClientRect()
-    const br = block.getBoundingClientRect()
-    setHover({
-      start,
-      top: br.top - sr.top + scroller.scrollTop,
-      left: br.right - sr.left + scroller.scrollLeft,
-      zoomable: !!block.querySelector('.mf-diagram-svg svg, .mf-diagram-svg img, img') || block.tagName === 'IMG'
-    })
   }
 
   const onClick = async (e: React.MouseEvent) => {
@@ -553,7 +518,7 @@ export function Preview({ visible }: { visible: boolean }) {
     const body = bodyRef.current
     const target = e.target as HTMLElement
     const tabNow = activeTab()
-    if (!body || !tabNow || target.closest('.mf-block-editor-host, .block-tools')) return
+    if (!body || !tabNow || target.closest('.mf-block-editor-host')) return
     const copied = (text: string) => {
       void copyText(text)
     }
@@ -659,7 +624,6 @@ export function Preview({ visible }: { visible: boolean }) {
   const fontFamily = useStore((s) => s.settings.previewFontFamily)
   const isEmpty = !!tabId && !content.trim()
   const canEdit = viewMode === 'preview' && !!tabId
-  const showSource = hover ? !!tabId && !!sourceToggles.get(tabId)?.has(hover.start) : false
 
   return (
     <div
@@ -669,8 +633,6 @@ export function Preview({ visible }: { visible: boolean }) {
       onPointerEnter={() => setDriver('preview')}
       onWheel={() => setDriver('preview')}
       onKeyDown={() => setDriver('preview')}
-      onMouseMove={onMouseMove}
-      onMouseLeave={() => setHover(null)}
       tabIndex={-1}
     >
       {isEmpty && viewMode === 'preview' && !editing && <div className="preview-empty">{t('preview.empty')}</div>}
@@ -689,47 +651,6 @@ export function Preview({ visible }: { visible: boolean }) {
         <div className="preview-add-wrap">
           <button className="preview-add-block" onClick={startAppend}>
             <Plus size={15} /> {t('block.add')}
-          </button>
-        </div>
-      )}
-      {hover && !editing && tabId && (
-        <div className="block-tools" style={{ top: hover.top, left: hover.left }}>
-          {viewMode === 'preview' ? (
-            <button title={t('block.edit')} onClick={() => startEdit(hover.start)}>
-              <PenLine size={14} />
-            </button>
-          ) : (
-            <button title={t('block.jump')} onClick={() => editorBridge.revealLine(hover.start, { focus: true })}>
-              <Crosshair size={14} />
-            </button>
-          )}
-          <button
-            title={showSource ? t('block.rendered') : t('block.source')}
-            className={showSource ? 'on' : ''}
-            onClick={() => toggleSource(hover.start)}
-          >
-            {showSource ? <Eye size={14} /> : <Code2 size={14} />}
-          </button>
-          {hover.zoomable && (
-            <button
-              title={t('block.zoom')}
-              onClick={() => {
-                const el = [...(bodyRef.current?.children ?? [])].find(
-                  (c) => c.getAttribute('data-block-start') === String(hover.start)
-                )
-                if (el) zoomInto(el)
-              }}
-            >
-              <Maximize2 size={14} />
-            </button>
-          )}
-          <button
-            title={t('block.copy')}
-            onClick={() => {
-              void copyText(blockSource(hover.start))
-            }}
-          >
-            <Copy size={14} />
           </button>
         </div>
       )}
