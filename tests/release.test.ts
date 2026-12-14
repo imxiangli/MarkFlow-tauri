@@ -5,6 +5,40 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { nextVersion } from '../scripts/release.mjs'
+import { checkReleases, findRun, planBundles } from '../scripts/release-local.mjs'
+import { ciTargets } from '../scripts/release-manifest.mjs'
+
+test('a local release skips both Mac runners and recovery only builds missing Macs', () => {
+  const macs = ['darwin-aarch64', 'darwin-x86_64']
+  const required = ['windows-x86_64', 'linux-x86_64']
+  assert.deepEqual(ciTargets(false).map(t => t.platform), [...macs, ...required])
+  assert.deepEqual(ciTargets(true).map(t => t.platform), required)
+  const artifact = (p: string) => ({ name: 'bundle-' + p, expired: false })
+  const ci = required.map(artifact)
+  assert.deepEqual(planBundles(ci), { download: required, build: macs })
+  assert.deepEqual(planBundles([...ci, artifact(macs[1])]), {
+    download: [macs[1], ...required], build: [macs[0]]
+  })
+  assert.deepEqual(planBundles([...ci, ...macs.map(artifact)]).build, [])
+  assert.throws(() => planBundles([ci[0], { ...ci[1], expired: true }]), /linux-x86_64/)
+  assert.throws(() => planBundles([ci[1]]), /windows-x86_64/)
+})
+
+test('recovery is bound to the tag, commit and release workflow and cannot replace a public release', () => {
+  const tag = 'v2.0.3'
+  const run = { path: '.github/workflows/release.yml', head_branch: tag, head_sha: 'abc', event: 'push' }
+  const wrong = [
+    { ...run, head_branch: 'main' }, { ...run, head_sha: 'other' },
+    { ...run, path: 'other.yml' }, { ...run, event: 'pull_request' }
+  ]
+  assert.throws(() => findRun(wrong, tag, 'abc'), /未找到/)
+  assert.equal(findRun([...wrong, run], tag, 'abc'), run)
+  const draft = { tagName: tag, isDraft: true }
+  assert.equal(checkReleases([draft], tag), draft)
+  assert.equal(checkReleases([{ tagName: 'v2.0.2', isLatest: true }], tag), undefined)
+  assert.throws(() => checkReleases([{ ...draft, isDraft: false }], tag), /拒绝覆盖/)
+  assert.throws(() => checkReleases([{ tagName: 'v2.0.10', isLatest: true }], tag), /拒绝回退/)
+})
 
 test('release accepts the RepoNook version arguments and defaults to patch', () => {
   assert.equal(nextVersion('1.2.9'), '1.2.10')
@@ -44,6 +78,13 @@ test('release only pushes the version commit and matching tag after confirmation
   const preview = run('', '--dry-run', '-y')
   assert.equal(preview.status, 0, preview.stderr)
   assert.ok(preview.stdout.includes(tag))
+  const hybrid = run('', '--local-macos', '--dry-run', '-y')
+  assert.equal(hybrid.status, 0, hybrid.stderr)
+  assert.match(hybrid.stdout, /本地 macOS/)
+  assert.match(run('', '--resume', tag, 'patch').stderr, /不能/)
+  assert.match(run('', '--resume', tag, '--local-macos').stderr, /不能/)
+  assert.match(run('', '--resume', 'latest').stderr, /无法识别/)
+  assert.match(run('', '--prepare-only').stderr, /需要指定/)
   const cancel = run('n\n')
   assert.equal(cancel.status, 0, cancel.stderr)
   assert.match(cancel.stdout, /取消/)

@@ -23,13 +23,47 @@ pnpm release
 | 指定版本号 | `pnpm release 1.3.2` |
 | 使用 npm 发版 | `npm run release` |
 
-如果推送失败，按终端提示重试推送。若 GitHub 打包失败，在 Actions 中重跑失败的任务。两种情况都无需再升版本号。
+如果推送失败，按终端提示重试推送。若 GitHub 打包失败，可以在 Actions 中重跑失败的任务，或按下文在本地补包。两种情况都无需再升版本号。
 
 </details>
 
+## 恢复已有版本
+
+如果 `v2.0.3` 的 macOS 任务排队、取消或失败，先确认同次 Release 的 Windows 和 Linux 产物已经上传。用包含恢复脚本的工作区执行以下命令，换成要恢复的标签。
+
+```sh
+pnpm release --resume v2.0.3
+```
+
+脚本根据远端标签和提交 SHA 查找对应的 Release 运行，下载成功的产物，只在本机补齐缺少的 Mac 架构。构建使用该提交的临时源码副本，无需切换分支、修改版本或重新打标签，旧标签也能使用。四个平台都验证通过后，输入 `y` 才会上传并公开同一标签的 Release。恢复不会触发新的 Actions 运行，原失败记录仍会保留。
+
+| 目的 | 命令 |
+| --- | --- |
+| 查看选中的运行和待构建平台 | `pnpm release --resume v2.0.3 --dry-run` |
+| 只构建、下载并验签，保留本地文件 | `pnpm release --resume v2.0.3 --prepare-only` |
+| 复用已准备的 Mac 包，确认后发布 | `pnpm release --resume v2.0.3` |
+
+产物和 `latest.json` 位于 `release/<标签>/<提交 SHA>/`。再次恢复时会重新验证同一提交下的本地 Mac 包。若 Windows 或 Linux 产物缺失或已过期，需在原标签上重跑对应任务。可以在原工作流运行期间先准备文件，等它结束后再发布，避免同时上传。脚本拒绝覆盖已公开的版本或将旧版本设为最新。
+
+## 新版本在本机构建 macOS
+
+本地发版需要已登录的 GitHub CLI（`gh auth login`）、Actions 读取权限和仓库内容写入权限。补打 Mac 包还需要 macOS、Xcode 命令行工具、项目的构建环境及对应的更新签名私钥。先安装所需的 Rust 目标。
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+```
+
+私钥默认取自 `~/.tauri/markflow-updater.key`，也可用 `TAURI_SIGNING_PRIVATE_KEY` 指定路径。有口令时在本机安全设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。请使用与该版本内置公钥配对的原私钥。
+
+```sh
+pnpm release --local-macos
+```
+
+这条命令会**创建新版本**。确认推送和发布后，脚本在版本提交中加入 `MarkFlow-macOS: local` 标记。CI 只构建 Windows 和 Linux，本机同时生成 Apple Silicon 和 Intel 的安装包及签名，等 CI 完成后合并、验签并发布。中途退出时，用 `--resume` 加已推送的标签继续。手动运行工作流时也可以勾选 `local_macos` 跳过 Mac 任务，分支运行只用于测试。
+
 ## 发布产物
 
-[Release 工作流](../.github/workflows/release.yml) 会在本仓库构建以下四个平台的安装包。应用通过 [latest.json](https://github.com/imxiangli/MarkFlow-tauri/releases/latest/download/latest.json) 检查更新。首次发布前，这个地址可能返回 404。
+[Release 工作流](../.github/workflows/release.yml) 默认在本仓库构建以下四个平台的安装包。应用通过 [latest.json](https://github.com/imxiangli/MarkFlow-tauri/releases/latest/download/latest.json) 检查更新。首次发布前，这个地址可能返回 404。
 
 | 清单平台 | 首次安装 | 应用内更新 |
 | --- | --- | --- |
@@ -51,7 +85,7 @@ pnpm release
 ```sh
 export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/markflow-updater.key"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
-npm run tauri -- build --ci --bundles app,dmg
+CI=true npm run tauri -- build --ci --bundles app,dmg
 ```
 
 ## 客户端行为

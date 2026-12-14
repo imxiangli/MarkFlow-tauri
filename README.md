@@ -38,7 +38,7 @@ MarkFlow 默认在启动 10 秒后检查更新，之后每 6 小时检查一次�
 
 点击状态栏版本号或菜单里的「检查更新…」会手动检查并自动下载新版本。所有窗口保存完毕、空闲 3 秒后，MarkFlow 会自动重启。也可以点击「重启以更新」立即进入保存确认流程。取消关闭会保留当前进程已下载的更新。
 
-维护者在 `main` 上提交代码后，运行 **`pnpm release`**，输入 `y` 确认即可发版。详见[发版说明](docs/update-server.md)。
+维护者在 `main` 上提交代码后，运行 **`pnpm release`**，输入 `y` 确认即可发版。要在本机打包 macOS，可用 `pnpm release --local-macos`。已有标签的构建中断时，用 `pnpm release --resume v2.0.3` 继续该版本。详见[发版说明](docs/update-server.md)。
 
 ## 快速上手
 
@@ -125,7 +125,7 @@ npm ci
 npm run tauri dev
 ```
 
-本地试打包可运行 `npm run tauri -- build --no-sign`，构建产物位于 `src-tauri/target/release/bundle/`。正式安装包由本仓库的 [Release 工作流](.github/workflows/release.yml) 构建并生成更新签名。
+本地试打包可运行 `npm run tauri -- build --no-sign`，构建产物位于 `src-tauri/target/release/bundle/`。正式发版默认由本仓库的 [Release 工作流](.github/workflows/release.yml) 构建并生成更新签名。
 
 ## 迁入旧版数据
 

@@ -1,4 +1,5 @@
-// pnpm release [patch|minor|major|x.y.z] [--dry-run] [--skip-checks] [-y]
+// pnpm release [patch|minor|major|x.y.z] [--local-macos] [--dry-run] [--skip-checks] [-y]
+// pnpm release --resume vX.Y.Z [--prepare-only | --dry-run] [-y]
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
@@ -48,10 +49,10 @@ function checkClean() {
   if (git('status', '--porcelain')) throw new Error('请先提交要发布的代码，工作区仍有改动')
 }
 
-async function confirm(tag) {
+async function confirm(question) {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    const answer = await rl.question(`确认推送 main 和 ${tag}，在 GitHub 公开发布吗？[y/N] `)
+    const answer = await rl.question(question + ' [y/N] ')
     return /^y(es)?$/i.test(answer.trim())
   } finally {
     rl.close()
@@ -64,20 +65,41 @@ async function release() {
     options: {
       'dry-run': { type: 'boolean' },
       'skip-checks': { type: 'boolean' },
+      'local-macos': { type: 'boolean' },
+      'prepare-only': { type: 'boolean' },
+      resume: { type: 'string' },
       yes: { type: 'boolean', short: 'y' }
     }
   })
   if (positionals.length > 1) throw new Error('只能指定一个版本')
   const dryRun = values['dry-run'] || process.env.npm_config_dry_run === 'true'
+  const localMac = values['local-macos']
+  if (values.resume !== undefined) {
+    if (positionals.length || localMac) throw new Error('--resume 不能与新版本或 --local-macos 同时使用')
+    const version = values.resume.replace(/^v/, '')
+    parts(version)
+    const tag = 'v' + version
+    const { resumeRelease } = await import('./release-local.mjs')
+    return resumeRelease(tag, {
+      dryRun, prepareOnly: values['prepare-only'],
+      confirm: () => values.yes || confirm(`确认上传文件并公开发布已有标签 ${tag} 吗？`)
+    })
+  }
+  if (values['prepare-only']) throw new Error('--prepare-only 需要指定 --resume vX.Y.Z')
   if (!dryRun) {
     checkClean()
+    if (localMac) {
+      const { checkMac } = await import('./release-local.mjs')
+      checkMac()
+      check('GitHub 登录检查', 'gh', 'auth', 'status', '--hostname', 'github.com', '--active')
+    }
     run('git', 'pull', '--ff-only', 'origin', 'main')
   }
   const current = JSON.parse(readFileSync('package.json', 'utf8')).version
   const tag = 'v' + nextVersion(current, positionals[0])
-  console.log(`MarkFlow v${current} → ${tag} · macOS、Windows、Linux`)
+  console.log(`MarkFlow v${current} → ${tag} · ${localMac ? '本地 macOS，CI 构建 Windows、Linux' : 'macOS、Windows、Linux'}`)
   if (git('tag', '--list', tag) || git('ls-remote', '--tags', 'origin', 'refs/tags/' + tag)) {
-    throw new Error(`标签 ${tag} 已存在`)
+    throw new Error(`标签 ${tag} 已存在。如需继续发布，请运行 pnpm release --resume ${tag}`)
   }
   if (!values['skip-checks']) {
     if (!existsSync('node_modules/typescript')) run('npm', 'ci')
@@ -92,10 +114,11 @@ async function release() {
     console.log('演练完成，未修改版本号、提交、打标签或推送。')
     return
   }
-  if (!values.yes && !(await confirm(tag))) return console.log('已取消发版。')
+  if (!values.yes && !(await confirm(`确认推送 main 和 ${tag}，在 GitHub 公开发布吗？`))) return console.log('已取消发版。')
   checkClean()
   // The npm version hook updates Tauri, Cargo and both lockfiles in one commit.
-  run('npm', 'version', tag.slice(1), '--git-tag-version', '--tag-version-prefix=v')
+  const message = localMac ? ['--message=%s\n\nMarkFlow-macOS: local'] : []
+  run('npm', 'version', tag.slice(1), '--git-tag-version', '--tag-version-prefix=v', ...message)
   if (git('rev-parse', 'HEAD') !== git('rev-parse', tag + '^{commit}')) {
     throw new Error(`标签 ${tag} 未指向版本提交，已停止推送`)
   }
@@ -105,6 +128,11 @@ async function release() {
     throw new Error(`本地已生成 ${tag}。解决推送问题后重试 git push --atomic origin main ${tag}`)
   }
   console.log(`${tag} 已推送。打包进度 https://github.com/imxiangli/MarkFlow-tauri/actions/workflows/release.yml`)
+  if (localMac) {
+    console.log(`如中断，可运行 pnpm release --resume ${tag} 继续发布。`)
+    const { resumeRelease } = await import('./release-local.mjs')
+    await resumeRelease(tag, { localMac, confirm: () => true })
+  }
 }
 
 if (import.meta.main) {

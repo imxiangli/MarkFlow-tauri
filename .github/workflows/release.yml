@@ -5,6 +5,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      local_macos:
+        description: 'Build only Windows and Linux here, finish on a local Mac'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +21,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      macos: ${{ steps.plan.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,6 +34,21 @@ jobs:
           cache: npm
       - name: Check versions and repository
         run: node scripts/release-manifest.mjs check
+      - name: Select build platforms
+        id: plan
+        env:
+          LOCAL_MACOS: ${{ inputs.local_macos }}
+        run: |
+          macos=hosted
+          trailer=$(git log -1 --format='%(trailers:key=MarkFlow-macOS,valueonly)')
+          if [[ "$LOCAL_MACOS" == true ]] || [[ "$GITHUB_REF_TYPE" == tag && "$trailer" == local ]]; then
+            macos=local
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              echo "Finish on macOS with \`pnpm release --resume $GITHUB_REF_NAME\` after the Windows and Linux builds succeed." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(node scripts/release-manifest.mjs matrix "$macos")" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test:update
@@ -35,19 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: darwin-aarch64
-            os: macos-latest
-            bundles: app,dmg
-          - platform: darwin-x86_64
-            os: macos-15-intel
-            bundles: app,dmg
-          - platform: windows-x86_64
-            os: windows-latest
-            bundles: nsis
-          - platform: linux-x86_64
-            os: ubuntu-24.04
-            bundles: appimage
+        include: ${{ fromJSON(needs.check.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -82,7 +93,8 @@ jobs:
           compression-level: 0
 
   manifest:
-    needs: bundle
+    needs: [check, bundle]
+    if: needs.check.outputs.macos == 'hosted'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

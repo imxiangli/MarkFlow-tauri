@@ -68,9 +68,7 @@ test('the npm version hook updates the app and both Cargo files without a Git ch
   }
 })
 
-test('stage all four platforms, verify Tauri signatures and reject partial or altered releases', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'markflow-updater-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+function signedBundles(root: string) {
   const dir = join(root, 'release')
   const key = join(root, 'test.key')
   const signer = (...args: string[]) => execFileSync(process.execPath, [
@@ -97,6 +95,13 @@ test('stage all four platforms, verify Tauri signatures and reject partial or al
     if (platform === 'linux-x86_64') assert.throws(() => manifest(dir, pubkey), /ENOENT/)
     stage(platform, root, dir)
   }
+  return { dir, pubkey, sign, targets }
+}
+
+test('stage all four platforms, verify Tauri signatures and reject partial or altered releases', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'markflow-updater-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { dir, pubkey, sign, targets } = signedBundles(root)
   const result = manifest(dir, pubkey)
   assert.equal(result.version, version)
   assert.deepEqual(Object.keys(result.platforms), Object.keys(targets))
@@ -118,3 +123,67 @@ test('stage all four platforms, verify Tauri signatures and reject partial or al
   rmSync(first + '.sig')
   assert.throws(() => manifest(dir, pubkey), /ENOENT/)
 })
+
+test('resume uses the tagged source and cached Mac files, and publishes only after confirmation',
+  { skip: process.platform === 'win32' }, (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'markflow-resume-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const { dir, pubkey } = signedBundles(root)
+    const cwd = join(root, 'repo')
+    mkdirSync(join(cwd, 'src-tauri'), { recursive: true })
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.name', 'MarkFlow Tests')
+    git('config', 'user.email', 'test@example.invalid')
+    const app = structuredClone(config)
+    app.plugins.updater.pubkey = pubkey
+    writeFileSync(join(cwd, 'src-tauri/tauri.conf.json'), JSON.stringify(app))
+    copyFileSync('src-tauri/Cargo.toml', join(cwd, 'src-tauri/Cargo.toml'))
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify({ version }))
+    git('add', '.')
+    git('commit', '--no-gpg-sign', '-qm', 'release')
+    const sha = git('rev-parse', 'HEAD')
+    const tag = 'v' + version
+    const output = join(cwd, 'release', tag, sha)
+    mkdirSync(output, { recursive: true })
+    for (const file of ['MarkFlow_aarch64.app.tar.gz', 'MarkFlow_aarch64.app.tar.gz.sig', `MarkFlow_${version}_aarch64.dmg`]) {
+      copyFileSync(join(dir, file), join(output, file))
+    }
+    writeFileSync(join(output, 'unexpected.txt'), 'do not publish')
+    writeFileSync(join(cwd, 'package.json'), '{"version":"0.0.1"}')
+    const before = git('status', '--porcelain')
+    // Every GitHub operation is local to this fixture, including draft and upload calls.
+    writeFileSync(join(root, 'gh'), `#!/bin/sh
+set -eu
+echo "$*" >> ../calls
+case "$1 $2" in
+  "release list") echo '[]' ;;
+  "api "*/commits/refs/tags/${tag}) echo '{"sha":"${sha}"}' ;;
+  "api "*/workflows/release.yml/runs*) echo '{"workflow_runs":[{"id":42,"event":"push","head_branch":"${tag}","head_sha":"${sha}","path":".github/workflows/release.yml","status":"completed"}]}' ;;
+  "api "*/runs/42/artifacts) echo '{"artifacts":[{"name":"bundle-windows-x86_64"},{"name":"bundle-linux-x86_64"},{"name":"bundle-darwin-x86_64"}]}' ;;
+  "api "*/runs/42) echo '{"status":"completed"}' ;;
+  "run download") test "$3" = 42; mkdir -p "$7"; cp ../release/* "$7/" ;;
+  "release create"|"release upload"|"release edit") test "$3" = ${tag} ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 })
+    const script = fileURLToPath(new URL('../scripts/release.mjs', import.meta.url))
+    const run = (input: string, ...args: string[]) => execFileSync(process.execPath, [script, '--resume', tag, ...args], {
+      cwd, env: { ...process.env, PATH: root + ':' + process.env.PATH }, input, encoding: 'utf8'
+    })
+    const calls = () => readFileSync(join(root, 'calls'), 'utf8')
+    run('', '--dry-run')
+    assert.doesNotMatch(calls(), /run download/)
+    run('', '--prepare-only', '-y')
+    assert.equal(JSON.parse(readFileSync(join(output, 'latest.json'), 'utf8')).version, version)
+    run('n\n')
+    assert.doesNotMatch(calls(), /release (create|upload|edit)/)
+    run('y\n')
+    assert.match(calls(), /release create .*--verify-tag --draft/)
+    assert.match(calls(), /release upload .*latest.json/)
+    assert.match(calls(), /release edit .*--draft=false --latest/)
+    assert.doesNotMatch(calls(), /unexpected.txt|--name bundle-darwin-aarch64/)
+    assert.equal(git('rev-parse', 'HEAD'), sha)
+    assert.equal(git('tag'), '')
+    assert.equal(git('status', '--porcelain'), before)
+  })
