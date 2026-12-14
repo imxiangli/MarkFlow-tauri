@@ -1,5 +1,5 @@
 use crate::scanner::{ScanOptions, TreeNode};
-use crate::store::Store;
+use crate::store::{SessionState, Store};
 use crate::watcher::{FileWatcher, TreeWatcher};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashSet;
@@ -17,7 +17,7 @@ pub struct WindowCtx {
     pub ready: bool,
     pub pending_paths: Vec<String>,
     pub pending_menu_commands: Vec<String>,
-    pub restore_session: bool,
+    pub session: Option<SessionState>,
     pub allow_close: bool,
     pub watcher: Option<TreeWatcher>,
     pub file_watcher: Option<FileWatcher>,
@@ -40,7 +40,8 @@ pub struct AppState {
     pub backups_dir: PathBuf,
     pub windows: Mutex<std::collections::HashMap<String, WindowCtx>>,
     pub first_window_claimed: Mutex<bool>,
-    pub quitting: Mutex<bool>,
+    /// Some while quitting, in the order windows confirmed closing.
+    pub quitting: Mutex<Option<Vec<SessionState>>>,
     pub last_focused: Mutex<Option<String>>,
 }
 
@@ -55,7 +56,7 @@ impl AppState {
             app_data,
             windows: Mutex::new(std::collections::HashMap::new()),
             first_window_claimed: Mutex::new(false),
-            quitting: Mutex::new(false),
+            quitting: Mutex::new(None),
             last_focused: Mutex::new(None),
         }
     }

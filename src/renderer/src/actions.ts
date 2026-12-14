@@ -1,7 +1,7 @@
 import { resolveLocale } from '@shared/i18n'
 import { COMMAND_MAP } from '@shared/keybindings'
 import { ENCODING_LABELS, extOf, isBinaryFile, isImageFile, isMarkdownFile } from '@shared/constants'
-import type { BackupEntry, FileData, LineEnding, MenuCommand, ScanOptions, Settings, TextEncoding, TreeNode, ViewMode, WriteResult } from '@shared/types'
+import type { BackupEntry, FileData, LineEnding, MenuCommand, ScanOptions, SessionState, Settings, TextEncoding, TreeNode, ViewMode, WriteResult } from '@shared/types'
 import { EditorView } from '@codemirror/view'
 import { redo, undo } from '@codemirror/commands'
 import { editorBridge } from '@/editor/bridge'
@@ -11,9 +11,10 @@ import { MARKDOWN_TYPE, documentType, languageAfterSave, nameForType } from '@/e
 import { detectContentType } from '@/editor/contentType'
 import { bookmarkLines, gotoBookmark, openReplace, toggleBookmark, toggleSearchOption, seedFindFromSelection } from '@/editor/sublime'
 import { jumpBack, jumpForward, recordJump, setLocationProvider, type NavLocation } from '@/lib/navHistory'
-import { previewTopLine } from '@/lib/scrollSync'
+import { previewScrollPositions, previewTopLine } from '@/lib/scrollSync'
+import { planSession, snapshotSession } from '@/lib/session'
 import { LargeDecodeError, largeDocs, loadLargeDoc, saveLargeDoc } from '@/lib/largeFile'
-import { canStash, discardBackups, settleBackups, stashBackups } from '@/lib/backup'
+import { backupIdFor, canStash, discardBackups, settleBackups, stashBackups } from '@/lib/backup'
 import { hashString } from '@/lib/hash'
 import { initialView, moveFileViews, rememberView, selectView } from '@/lib/fileView'
 import { t } from '@/lib/i18n'
@@ -126,18 +127,12 @@ function insertTab(tab: Tab, atEnd = false): void {
   setState({ tabs, activeId: tab.id })
 }
 
-export async function openFile(path: string, opts: OpenOptions = {}): Promise<Tab | null> {
-  const existing = getState().tabs.find((x) => samePath(x.path, path))
-  if (existing) {
-    activate(existing.id)
-    requestReveal(existing.id, opts)
-    return existing
-  }
+async function readTab(path: string, encoding?: TextEncoding): Promise<Tab | null> {
   let kind = kindForPath(path)
   let data: FileData | null = null
   if (kind !== 'image') {
     try {
-      data = await api.readFile(path)
+      data = await api.readFile(path, encoding)
     } catch (e) {
       toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
       return null
@@ -145,13 +140,7 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Ta
     // Any file opens: text in the editor (whatever its extension), everything else in the binary view.
     kind = data.binary ? 'binary' : kind === 'binary' ? 'text' : kind
   }
-  // It may have been opened while we were reading.
-  const again = getState().tabs.find((x) => samePath(x.path, path))
-  if (again) {
-    activate(again.id)
-    return again
-  }
-  const tab: Tab = {
+  return {
     id: newId(),
     path,
     name: basename(path),
@@ -160,9 +149,28 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Ta
     content: '',
     saved: '',
     mtime: 0,
+    encodingExplicit: encoding !== undefined,
+    encoding,
     externalChange: false,
     deleted: false,
     ...(data ? fromFile(data) : {})
+  }
+}
+
+export async function openFile(path: string, opts: OpenOptions = {}): Promise<Tab | null> {
+  const existing = getState().tabs.find((x) => samePath(x.path, path))
+  if (existing) {
+    activate(existing.id)
+    requestReveal(existing.id, opts)
+    return existing
+  }
+  const tab = await readTab(path)
+  if (!tab) return null
+  // It may have been opened while we were reading.
+  const again = getState().tabs.find((x) => samePath(x.path, path))
+  if (again) {
+    activate(again.id)
+    return again
   }
   insertTab(tab)
   if (tab.large) void startLargeLoad(tab.id, path)
@@ -291,17 +299,16 @@ export async function showOpenFolder(): Promise<void> {
 }
 
 let untitledSeq = 0
-export function newUntitled(
+function untitledTab(
   content = '',
   name?: string,
   builtin = false,
-  type: Pick<Tab, 'kind' | 'language' | 'autoType'> = { kind: 'markdown' },
-  atEnd = false
+  type: Pick<Tab, 'kind' | 'language' | 'autoType'> = { kind: 'markdown' }
 ): Tab {
   // Keep numbering past restored "Untitled-N" documents, whatever their type.
   const n = name ? /-(\d+)(?:\.[^.]*)?$/.exec(name) : null
   if (n) untitledSeq = Math.max(untitledSeq, Number(n[1]))
-  const tab: Tab = {
+  return {
     id: newId(),
     path: null,
     name: name ?? `${t('common.untitled')}-${++untitledSeq}.md`,
@@ -314,6 +321,16 @@ export function newUntitled(
     deleted: false,
     builtin
   }
+}
+
+export function newUntitled(
+  content = '',
+  name?: string,
+  builtin = false,
+  type: Pick<Tab, 'kind' | 'language' | 'autoType'> = { kind: 'markdown' },
+  atEnd = false
+): Tab {
+  const tab = untitledTab(content, name, builtin, type)
   insertTab(tab, atEnd)
   return tab
 }
@@ -615,59 +632,68 @@ async function prepareClose(): Promise<boolean> {
   return true
 }
 
-/**
- * Re-open documents that had unsaved changes when the app last crashed or was killed.
- * Returns the tabs that now own each backup so the backup tracker keeps using the same files.
- */
-export async function restoreBackups(
-  backups: BackupEntry[]
-): Promise<Map<string, { backupId: string; content: string; path: string | null }>> {
+/** Build the tab strip once, without activating intermediate files, changing
+ * recent-file order or opening a parent folder that the user had closed. */
+export async function restoreSession(session: SessionState | null, backups: BackupEntry[]) {
+  if (session?.root && (await api.stat(session.root))?.isDirectory) {
+    await openFolder(session.root, { quiet: true })
+  }
   const adopted = new Map<string, { backupId: string; content: string; path: string | null }>()
-  let last: Tab | null = null
-  for (const b of backups) {
+  const tabs: Tab[] = []
+  let activeId: string | null = null
+  for (const { tab: saved, backup, active } of planSession(session, backups)) {
     let tab: Tab | null = null
-    if (b.path) {
-      const st = await api.stat(b.path)
-      if (st?.isFile) {
-        tab = await openFile(b.path)
-        if (tab) {
-          const current = getState().tabs.find((x) => x.id === tab!.id)!
-          // The file changed on disk after these edits were made → let the user decide.
-          const conflict = hashString(current.saved) !== b.savedHash && current.saved !== b.content
-          editorBridge.setContent(tab.id, b.content)
-          updateTab(tab.id, { content: b.content, externalChange: conflict, language: b.language })
-        }
+    const path = saved.path
+    if (path && (await api.stat(path))?.isFile) {
+      tab = await readTab(path, saved.encoding)
+      if (!tab && saved.encoding) tab = await readTab(path)
+    }
+    if (backup) {
+      if (tab && isEditable(tab) && !tab.large) {
+        // Never silently overwrite a version written outside MarkFlow.
+        tab.externalChange = hashString(tab.saved) !== backup.savedHash && tab.saved !== backup.content
+        tab.content = backup.content
+        tab.eol = backup.eol ?? tab.eol
       } else {
-        // The file is gone: keep the text, flagged as deleted so it can be saved elsewhere.
-        tab = {
-          id: newId(),
-          path: b.path,
-          name: b.name,
-          kind: b.kind,
-          view: initialView(b.kind === 'markdown' ? b.path : null, getState().settings.viewMode),
-          language: b.language,
-          content: b.content,
-          saved: '',
-          encoding: b.encoding,
-          eol: b.eol,
-          mtime: 0,
-          externalChange: false,
-          deleted: true
+        // Missing files keep their save path. If the file became binary or
+        // too large, keep its draft separate so it can be saved elsewhere.
+        if (tab) tabs.push(tab)
+        const missing = path && !tab
+        tab = untitledTab(backup.content, backup.name, false, { kind: backup.kind, autoType: saved.untitled?.autoType })
+        tab.encoding = backup.encoding
+        tab.eol = backup.eol
+        if (missing) {
+          tab.path = path
+          tab.deleted = true
         }
-        insertTab(tab)
       }
-    } else {
-      tab = newUntitled(b.content, b.name, false, { kind: b.kind, language: b.language })
+      tab.language = backup.language
+      adopted.set(tab.id, { backupId: backup.id, content: backup.content, path: backup.path })
+    } else if (saved.guide) {
+      tab = untitledTab(getState().locale === 'zh-CN' ? guideZh : guideEn, `${t('guide.title')}.md`, true)
+    } else if (saved.untitled) {
+      const { name, kind, autoType } = saved.untitled
+      tab = untitledTab('', name, false, { kind, autoType })
     }
-    if (tab) {
-      adopted.set(tab.id, { backupId: b.id, content: b.content, path: b.path })
-      last = tab
+    if (!tab) continue
+    if (saved.view && ['edit', 'split', 'preview'].includes(saved.view.mode)) {
+      tab.view = selectView(saved.view.mode, saved.view)
     }
+    if (!backup) tab.language = saved.language
+    editorBridge.restorePosition(tab.id, saved.editor)
+    if (saved.previewTop) previewScrollPositions.set(tab.id, saved.previewTop)
+    tabs.push(tab)
+    if (active) activeId = tab.id
   }
-  if (last) {
-    activate(last.id)
-    toast(t('toast.restored', { n: adopted.size }), 'success', 6000)
+  setState({
+    tabs,
+    activeId: activeId ?? tabs.at(-1)?.id ?? null,
+    sidebarVisible: session?.sidebarVisible ?? !!getState().root
+  })
+  for (const tab of tabs) {
+    if (tab.large && tab.path) void startLargeLoad(tab.id, tab.path, tab.encodingExplicit ? tab.encoding : undefined)
   }
+  if (adopted.size) toast(t('toast.restored', { n: adopted.size }), 'success', 6000)
   syncWatchedFiles()
   return adopted
 }
@@ -1124,13 +1150,7 @@ export function searchInFolderFor(text: string): void {
 /* ------------------------------------------------------------------ */
 
 export function persistSession(): Promise<void> {
-  const s = getState()
-  const active = activeTab(s)
-  return api.setSession({
-    root: s.root,
-    files: s.tabs.map((x) => x.path).filter((p): p is string => !!p),
-    active: active?.path ?? null
-  })
+  return api.setSession(snapshotSession(getState(), backupIdFor, (id) => editorBridge.position(id), previewScrollPositions))
 }
 
 let sessionTimer = 0
@@ -1154,8 +1174,11 @@ function documentTitle(): void {
 export function startPersistence(): void {
   let prevKey = ''
   let prevTitle = ''
-  useStore.subscribe((s) => {
-    const key = JSON.stringify([s.root, s.tabs.map((x) => x.path), s.activeId])
+  const sync = (s: ReturnType<typeof getState>, prev?: ReturnType<typeof getState>) => {
+    if (prev && s.tabs === prev.tabs && s.root === prev.root && s.activeId === prev.activeId && s.sidebarVisible === prev.sidebarVisible) return
+    const key = JSON.stringify([s.root, s.sidebarVisible, s.activeId, s.tabs.map((tab) =>
+      [tab.id, tab.path, tab.name, tab.view.mode, tab.language, tab.encodingExplicit, backupIdFor(tab.id)]
+    )])
     if (key !== prevKey) {
       prevKey = key
       if (s.ready) schedulePersist()
@@ -1166,7 +1189,9 @@ export function startPersistence(): void {
       prevTitle = titleKey
       documentTitle()
     }
-  })
+  }
+  sync(getState())
+  useStore.subscribe(sync)
 }
 
 /* ------------------------------------------------------------------ */

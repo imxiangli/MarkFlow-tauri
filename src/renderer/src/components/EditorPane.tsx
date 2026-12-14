@@ -120,6 +120,7 @@ const editorEvents = EditorView.domEventHandlers({
     return true
   },
   scroll() {
+    editorBridge.rememberScroll()
     onEditorScroll()
     return false
   }

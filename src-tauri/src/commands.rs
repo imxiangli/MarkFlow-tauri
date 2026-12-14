@@ -60,13 +60,20 @@ pub fn mf_get_initial_state(state: State<'_, SharedState>, window: WebviewWindow
     if is_first_window {
         *first = true;
     }
-    let (restore, open_paths) = state.with_window(window.label(), |ctx| {
-        (std::mem::take(&mut ctx.restore_session), std::mem::take(&mut ctx.pending_paths))
-    })?;
-    let session = if open_paths.is_empty() && restore && state.store.settings().restore_session {
-        state.store.session()
-    } else {
-        None
+    let (session, open_paths, backups) = {
+        let mut windows = state.windows.lock();
+        let ctx = windows.get_mut(window.label()).ok_or("Unknown window")?;
+        let paths = std::mem::take(&mut ctx.pending_paths);
+        let session = ctx.session.clone();
+        // WebViews can finish loading in either order. Leave drafts belonging
+        // to other windows queued, and still recover unreferenced crash backups.
+        let reserved = windows.iter()
+            .filter(|(label, _)| label.as_str() != window.label())
+            .filter_map(|(_, w)| w.session.as_ref())
+            .flat_map(|session| &session.tabs)
+            .filter_map(|tab| tab.backup_id.as_deref())
+            .collect();
+        (session, paths, claim_backups(&reserved))
     };
     Ok(InitialState {
         settings: state.store.settings(),
@@ -87,7 +94,7 @@ pub fn mf_get_initial_state(state: State<'_, SharedState>, window: WebviewWindow
             .unwrap_or_default(),
         is_first_window,
         is_packaged: !cfg!(debug_assertions),
-        backups: claim_backups(),
+        backups,
         open_paths,
     })
 }
@@ -120,13 +127,13 @@ pub fn mf_close_window(app: AppHandle, state: State<'_, SharedState>, window_lab
 #[tauri::command]
 pub fn mf_close_cancelled(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     crate::updater_ext::cancel_install(&app);
-    *state.quitting.lock() = false;
+    *state.quitting.lock() = None;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn mf_new_window(app: AppHandle, state: State<'_, SharedState>, paths: Option<Vec<String>>) -> Result<(), String> {
-    crate::windows::create_window(&app, &state, paths.unwrap_or_default(), false).await
+    crate::windows::create_window(&app, &state, paths.unwrap_or_default()).await
 }
 
 #[tauri::command]
@@ -550,9 +557,8 @@ pub fn mf_clear_recent(app: AppHandle, state: State<'_, SharedState>) -> Result<
 }
 
 #[tauri::command]
-pub fn mf_set_session(state: State<'_, SharedState>, session: SessionState) -> Result<(), String> {
-    state.store.set_session(session);
-    Ok(())
+pub fn mf_set_session(state: State<'_, SharedState>, window: WebviewWindow, session: SessionState) -> Result<(), String> {
+    state.save_session(window.label(), session)
 }
 
 #[cfg(test)]
@@ -610,20 +616,6 @@ mod write_file_tests {
 
 #[cfg(test)]
 mod boot_path_tests {
-    #[test]
-    fn session_restore_skipped_when_launch_paths_present() {
-        let open_paths = vec!["/tmp/a.md".to_string()];
-        let restore = true;
-        let restore_session_setting = true;
-        let session = if open_paths.is_empty() && restore && restore_session_setting {
-            Some(())
-        } else {
-            None
-        };
-        assert!(session.is_none());
-        assert_eq!(open_paths, ["/tmp/a.md"]);
-    }
-
     #[test]
     fn pending_paths_taken_once() {
         let mut pending: Vec<String> = vec!["/cli.md".into()];

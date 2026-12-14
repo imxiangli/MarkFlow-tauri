@@ -69,16 +69,13 @@ pub fn run() {
             let args = launch::paths_from_args(std::env::args(), &std::env::current_dir()?);
             let label = "main";
             // Register main before a concurrent second instance can route to a new window.
-            let launch_paths = {
+            let (launch_paths, restore) = {
                 let mut windows = state.windows.lock();
                 app.manage(state.clone());
                 let mut paths = app.state::<launch::LaunchPaths>().take();
                 paths.extend(args);
-                windows.insert(label.into(), app_state::WindowCtx {
-                    restore_session: paths.is_empty(),
-                    ..Default::default()
-                });
-                paths
+                let restore = windows::session::reserve(&mut windows, &state.store, Some(label), !paths.is_empty());
+                (paths, restore)
             };
 
             updater_ext::initialize(app.handle());
@@ -87,6 +84,7 @@ pub fn run() {
             if let Some(win) = app.get_webview_window(label) {
                 windows::show_window(&win, &state, &settings.theme);
             }
+            windows::build_restored_windows(app.handle(), &state, restore, label.into());
             if !launch_paths.is_empty() {
                 windows::open_paths(app.handle(), &state, launch_paths, None)?;
             }
@@ -167,7 +165,7 @@ pub fn run() {
                         return;
                     }
                     #[cfg(target_os = "macos")]
-                    if !*app.state::<SharedState>().quitting.lock() {
+                    if app.state::<SharedState>().quitting.lock().is_none() {
                         api.prevent_exit();
                     }
                 }

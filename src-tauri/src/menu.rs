@@ -446,7 +446,7 @@ pub fn on_menu_event(app: &AppHandle, state: &SharedState, id: &str) {
             let st = state.clone();
             let app2 = app.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = windows::create_window(&app2, &st, vec![], false).await;
+                let _ = windows::create_window(&app2, &st, vec![]).await;
             });
             return;
         }

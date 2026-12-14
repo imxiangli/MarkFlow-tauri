@@ -11,6 +11,7 @@ interface Anchor {
 }
 
 let previewScroller: HTMLElement | null = null
+export const previewScrollPositions = new Map<string, number>()
 let previewContent: HTMLElement | null = null
 let anchors: Anchor[] | null = null
 let driver: 'editor' | 'preview' | null = null

@@ -2,6 +2,7 @@ import { EditorSelection, EditorState, type Extension, type Text } from '@codemi
 import { EditorView } from '@codemirror/view'
 import { openSearchPanel } from '@codemirror/search'
 import { redo, selectAll, undo } from '@codemirror/commands'
+import type { SessionTab } from '@shared/types'
 import { activeTab, type Tab } from '@/store'
 import { runFormat, type FormatCommand } from './commands'
 import { compartments } from './setup'
@@ -15,15 +16,46 @@ class EditorBridge {
   currentTabId: string | null = null
   private states = new Map<string, EditorState>()
   private scrollTops = new Map<string, number>()
+  private restored = new Map<string, NonNullable<SessionTab['editor']>>()
   makeState: ((tab: Tab) => EditorState) | null = null
   afterAttach: (() => void) | null = null
+
+  rememberScroll(): void {
+    // Switching to a preview hides the editor before React detaches it.
+    // WebKit reports scrollTop = 0 once the pane is hidden.
+    const scroller = this.view?.scrollDOM
+    if (this.currentTabId && scroller?.clientHeight) {
+      this.scrollTops.set(this.currentTabId, scroller.scrollTop)
+    }
+  }
+
+  position(tabId: string): SessionTab['editor'] {
+    const view = this.currentTabId === tabId ? this.view : null
+    const selection = (view?.state ?? this.states.get(tabId))?.selection.main
+    if (!selection) return this.restored.get(tabId)
+    const top = view?.scrollDOM.clientHeight ? view.scrollDOM.scrollTop : this.scrollTops.get(tabId) ?? 0
+    return { anchor: selection.anchor, head: selection.head, top }
+  }
+
+  restorePosition(tabId: string, position: SessionTab['editor']): void {
+    // Keep inactive tabs lazy, including files still streaming in.
+    if (position) this.restored.set(tabId, position)
+  }
 
   attach(tab: Tab): void {
     const view = this.view
     if (!view || !this.makeState) return
     if (this.currentTabId === tab.id) return
     this.detach(false)
-    const state = this.states.get(tab.id) ?? this.makeState(tab)
+    let state = this.states.get(tab.id) ?? this.makeState(tab)
+    const position = this.restored.get(tab.id)
+    if (position) {
+      this.restored.delete(tab.id)
+      // A file may have been shortened outside MarkFlow.
+      const clamp = (n: number) => Number.isInteger(n) ? Math.max(0, Math.min(n, state.doc.length)) : 0
+      state = state.update({ selection: { anchor: clamp(position.anchor), head: clamp(position.head) } }).state
+      this.scrollTops.set(tab.id, position.top)
+    }
     this.states.delete(tab.id)
     view.setState(state)
     this.currentTabId = tab.id
@@ -48,12 +80,13 @@ class EditorBridge {
     const view = this.view
     if (!view || !this.currentTabId) return
     this.states.set(this.currentTabId, view.state)
-    this.scrollTops.set(this.currentTabId, view.scrollDOM.scrollTop)
+    this.rememberScroll()
     this.currentTabId = null
     if (clear) view.setState(EditorState.create())
   }
 
   drop(tabId: string): void {
+    this.restored.delete(tabId)
     this.states.delete(tabId)
     this.scrollTops.delete(tabId)
     if (this.currentTabId === tabId) {

@@ -103,7 +103,7 @@ impl OpenRequest {
             }
             let label = windows
                 .iter()
-                .filter(|(_, w)| w.workspace_key.is_none() && !w.restore_session)
+                .filter(|(_, w)| w.workspace_key.is_none())
                 .max_by_key(|(label, _)| label.as_str() == preferred)
                 .map(|(label, _)| label.clone())
                 .unwrap_or_else(|| plan.reserve(windows));
@@ -293,7 +293,7 @@ mod tests {
             };
             assert_eq!(windows.len(), 1);
             let ctx = windows.get_mut(&label).unwrap();
-            assert!(!ctx.ready && !ctx.restore_session);
+            assert!(!ctx.ready && ctx.session.is_none());
             assert_eq!(ctx.mark_ready().1, [command]);
             assert!(ctx.mark_ready().1.is_empty());
         }

@@ -1,4 +1,5 @@
 mod routing;
+pub mod session;
 
 use crate::app_state::{emit_to, tree_paths_from, AppState, SharedState, WindowCtx};
 use crate::scanner::{is_markdown_file, scan_folder, ScanOptions, TreeNode};
@@ -24,7 +25,6 @@ pub async fn create_window(
     app: &AppHandle,
     state: &SharedState,
     paths: Vec<String>,
-    restore_session: bool,
 ) -> Result<(), String> {
     let workspace_key = paths
         .iter()
@@ -35,7 +35,6 @@ pub async fn create_window(
         WindowCtx {
             workspace_key,
             pending_paths: paths,
-            restore_session,
             ..Default::default()
         },
     );
@@ -45,22 +44,31 @@ pub async fn create_window(
 // Dock and second-instance requests can arrive before a reserved window is visible.
 pub fn reopen(app: &AppHandle) {
     let Some(state) = app.try_state::<SharedState>() else { return };
-    let label = {
+    let labels = {
         let mut windows = state.windows.lock();
         if !windows.is_empty() {
             return;
         }
-        routing::reserve_window(&mut windows, WindowCtx::default())
+        session::reserve(&mut windows, &state.store, None, false)
     };
-    build_reserved_window(app, &state, label);
+    let primary = labels[0].clone();
+    build_restored_windows(app, &state, labels, primary);
 }
 
-fn build_reserved_window(app: &AppHandle, state: &SharedState, label: String) {
+pub fn build_restored_windows(app: &AppHandle, state: &SharedState, labels: Vec<String>, primary: String) {
+    if labels.is_empty() {
+        return;
+    }
     let app = app.clone();
     let state = state.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Err(err) = build_window(&app, &state, &label) {
-            eprintln!("Failed to open window: {err}");
+        for label in labels {
+            if let Err(err) = build_window(&app, &state, &label) {
+                eprintln!("Failed to open window: {err}");
+            }
+        }
+        if let Some(win) = app.get_webview_window(&primary) {
+            let _ = win.set_focus();
         }
     });
 }
@@ -69,7 +77,7 @@ pub fn dispatch_menu_command(app: &AppHandle, state: &SharedState, command: &str
     let focused = state.last_focused.lock().clone();
     let action = routing::route_menu_command(&mut state.windows.lock(), focused.as_deref(), command);
     match action {
-        Some(routing::MenuAction::Create(label)) => build_reserved_window(app, state, label),
+        Some(routing::MenuAction::Create(label)) => build_restored_windows(app, state, vec![label.clone()], label),
         Some(routing::MenuAction::Send(label)) => emit_menu_command(app, &label, command),
         None => {}
     }
@@ -123,15 +131,13 @@ pub fn show_window(win: &WebviewWindow, state: &SharedState, theme: &str) {
             }
         }
         WindowEvent::Destroyed => {
-            // Release this window's file sessions and watchers outside the map lock.
-            let closed = state.windows.lock().remove(&label);
-            drop(closed);
+            state.remove_window(&label);
             let mut focused = state.last_focused.lock();
             if focused.as_deref() == Some(&label) {
                 *focused = None;
             }
             drop(focused);
-            if *state.quitting.lock() && !state.windows.lock().is_empty() {
+            if state.quitting.lock().is_some() && !state.windows.lock().is_empty() {
                 close_next_window(&app, &state);
             } else {
                 crate::updater_ext::restart_if_idle(&app);
@@ -152,8 +158,12 @@ pub fn show_window(win: &WebviewWindow, state: &SharedState, theme: &str) {
 
 // Ask one window at a time. Cancelling its prompt or Save As stops the quit.
 pub fn request_quit(app: &AppHandle, state: &SharedState) {
-    if std::mem::replace(&mut *state.quitting.lock(), true) {
-        return;
+    {
+        let mut quitting = state.quitting.lock();
+        if quitting.is_some() {
+            return;
+        }
+        *quitting = Some(Vec::new());
     }
     if state.windows.lock().is_empty() {
         app.exit(0);
@@ -170,7 +180,7 @@ fn close_next_window(app: &AppHandle, state: &SharedState) {
         }
     }
     crate::updater_ext::cancel_install(app);
-    *state.quitting.lock() = false;
+    *state.quitting.lock() = None;
 }
 
 pub fn open_paths(

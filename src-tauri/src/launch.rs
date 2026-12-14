@@ -23,6 +23,9 @@ pub fn paths_from_args(argv: impl IntoIterator<Item = String>, cwd: &Path) -> Ve
                 Some(cwd.join(p).to_string_lossy().into_owned())
             }
         })
+        // The OS may append options with separate values (e.g. "-... YES").
+        // Only paths that the file router can open should suppress restore.
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() || m.is_dir()))
         .collect()
 }
 
@@ -99,17 +102,22 @@ mod tests {
 
     #[test]
     fn launch_arguments_resolve_relative_paths_and_skip_options_and_web_urls() {
-        let cwd = std::env::temp_dir();
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path();
         let file = cwd.join("空 格.md");
+        std::fs::create_dir(cwd.join("subdir")).unwrap();
+        std::fs::write(&file, "notes").unwrap();
         let args = [
             "MarkFlow".into(),
             "-psn_0_123".into(),
+            "-NSDocumentRevisionsDebugMode".into(),
+            "YES".into(),
             "subdir".into(),
             Url::from_file_path(&file).unwrap().to_string(),
             "https://example.org/file.md".into(),
         ];
         assert_eq!(
-            paths_from_args(args, &cwd),
+            paths_from_args(args, cwd),
             [cwd.join("subdir").to_string_lossy(), file.to_string_lossy()]
         );
     }

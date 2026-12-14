@@ -78,8 +78,25 @@ export interface RecentItem {
 
 export interface SessionState {
   root: string | null
+  /** Also read by older releases and the legacy profile importer. */
   files: string[]
   active: string | null
+  tabs?: SessionTab[]
+  activeTab?: number | null
+  sidebarVisible?: boolean | null
+}
+
+/** Tab metadata only. Unsaved text stays in the existing backup files. */
+export interface SessionTab {
+  path: string | null
+  backupId?: string | null
+  untitled?: { name: string; kind: 'markdown' | 'text'; autoType?: boolean }
+  guide?: boolean
+  view?: { mode: ViewMode; lastEditMode: 'edit' | 'split' }
+  language?: string
+  encoding?: TextEncoding
+  editor?: { anchor: number; head: number; top: number }
+  previewTop?: number
 }
 
 export interface TreeNode {
@@ -234,7 +251,7 @@ export interface InitialState {
   homeDir: string
   isFirstWindow: boolean
   isPackaged: boolean
-  /** Unsaved documents left behind by a crash; only handed to the first window at startup. */
+  /** Stashed or crash-recovered documents, claimed once by their window. */
   backups: BackupEntry[]
   /** CLI / OS file-association paths for this window at startup (consumed once). */
   openPaths: string[]

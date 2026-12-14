@@ -5,16 +5,14 @@ import './styles/tokens.css'
 import './styles/app.css'
 import './styles/markdown.css'
 import { App } from './App'
+import { Logo } from './components/Logo'
 import {
-  activate,
   applySettings,
   handleBeforeClose,
   handleFileChanged,
   idleForUpdate,
-  openFile,
-  openFolder,
   openPathsHere,
-  restoreBackups,
+  restoreSession,
   runMenuCommand,
   startPersistence
 } from './actions'
@@ -23,11 +21,10 @@ import { installShortcuts } from './lib/shortcuts'
 import { startTheme } from './lib/theme'
 import { configureScrollSync } from './lib/scrollSync'
 import { activeViewMode, getState, setState } from './store'
-import { samePath } from './lib/path'
 
 async function bootstrap(): Promise<void> {
   const api = window.mf
-  createRoot(document.getElementById('root')!).render(<App />)
+  const root = createRoot(document.getElementById('root')!)
   const init = await api.getInitialState()
   setState({
     platform: init.platform,
@@ -55,7 +52,6 @@ async function bootstrap(): Promise<void> {
   })
   api.onFileChanged((path, kind) => void handleFileChanged(path, kind))
   api.onMenuCommand((cmd) => runMenuCommand(cmd))
-  installShortcuts()
   // Leaving full screen (green button, Esc, ⌃⌘F) also ends focus mode.
   api.onFullScreen((full) => {
     if (!full && getState().focusMode) setState({ focusMode: false })
@@ -83,23 +79,18 @@ async function bootstrap(): Promise<void> {
     if (!getState().update) applyUpdate(update)
   })
 
-  // Restore the previous session only when no launch paths were passed (matches Electron).
+  // Native startup decides which windows restore. A later file-open
+  // request queued during WebView startup is handled after their tabs.
   const launchPaths = init.openPaths ?? []
-  if (!launchPaths.length && init.session) {
-    const session = init.session
-    if (session.root && (await api.stat(session.root))?.isDirectory) await openFolder(session.root, { quiet: true })
-    for (const file of session.files) {
-      if ((await api.stat(file))?.isFile) await openFile(file)
-    }
-    const active = getState().tabs.find((t) => samePath(t.path, session.active))
-    if (active) activate(active.id)
-  }
-
-  // Bring back unsaved work from a crash / forced quit, then keep backing up from here on.
-  const adopted = init.backups.length ? await restoreBackups(init.backups) : new Map()
+  // Do not expose welcome actions while the previous tabs are being rebuilt.
+  const loading = window.setTimeout(() => root.render(<div className="welcome" aria-busy="true"><Logo size={64} /></div>), 200)
+  const adopted = await restoreSession(init.session, init.backups)
+  clearTimeout(loading)
   startBackups(adopted)
 
   setState({ ready: true })
+  root.render(<App />)
+  installShortcuts()
   startPersistence()
   if (launchPaths.length) await openPathsHere(launchPaths)
   api.rendererReady()

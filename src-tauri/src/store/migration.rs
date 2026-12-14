@@ -127,16 +127,19 @@ fn imports_once_and_preserves_both_profiles_on_failure() {
     let backup = r#"{"id":"12345678","name":"Draft","kind":"markdown","content":"草稿","savedHash":"","time":1}"#;
     fs::write(&file, backup).unwrap();
     assert!(store.import_legacy(old.path()).unwrap());
-    store.set_session(SessionState {
-        root: None,
-        active: None,
-        files: vec!["current.md".into()],
-    });
+    store
+        .set_sessions(vec![SessionState {
+            root: None,
+            active: None,
+            files: vec!["current.md".into()],
+            ..Default::default()
+        }])
+        .unwrap();
     let reopened = Store::new(new.path().into());
     assert!(!reopened.import_legacy(old.path()).unwrap());
     assert_eq!(reopened.settings().editor_font_size, 22.);
     assert_eq!(reopened.recent().len(), 2);
-    assert_eq!(reopened.session().unwrap().files, ["current.md", "old.md"]);
+    assert_eq!(reopened.sessions()[0].files, ["current.md", "old.md"]);
     assert_eq!(fs::read_to_string(file).unwrap(), backup);
     let restored: Vec<_> = fs::read_dir(new.path().join("backups")).unwrap().collect();
     assert_eq!(restored.len(), 1);

@@ -378,7 +378,7 @@ pub fn restart_if_idle(app: &AppHandle) {
 
 pub fn request_install(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<SharedState>();
-    if *state.quitting.lock() {
+    if state.quitting.lock().is_some() {
         return Ok(());
     }
     {
@@ -428,7 +428,7 @@ pub fn finish_if_requested(app: &AppHandle) -> bool {
         Ok(()) => app.restart(),
         Err(e) => {
             CHANNEL.lock().installing = false;
-            *app.state::<SharedState>().quitting.lock() = false;
+            *app.state::<SharedState>().quitting.lock() = None;
             publish(
                 &app,
                 generation,

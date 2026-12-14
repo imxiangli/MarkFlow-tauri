@@ -76,11 +76,24 @@ pub struct RecentItem {
     pub time: f64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SessionState {
     pub root: Option<String>,
     pub files: Vec<String>,
     pub active: Option<String>,
+    pub tabs: Vec<SessionTab>,
+    pub active_tab: Option<usize>,
+    pub sidebar_visible: Option<bool>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTab {
+    pub backup_id: Option<String>,
+    // The renderer owns tab metadata (path, view, selection and scroll offsets).
+    #[serde(flatten)]
+    pub details: serde_json::Map<String, Value>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -101,6 +114,8 @@ struct StoreData {
     settings: Settings,
     recent: Vec<RecentItem>,
     session: Option<SessionState>,
+    #[serde(default, rename = "otherSessions")]
+    other_sessions: Vec<SessionState>,
     #[serde(rename = "windowState")]
     window_state: WindowState,
 }
@@ -127,6 +142,7 @@ impl Store {
             settings: Settings::default(),
             recent: vec![],
             session: None,
+            other_sessions: vec![],
             window_state: WindowState {
                 x: None,
                 y: None,
@@ -174,6 +190,12 @@ impl Store {
             settings,
             recent,
             session,
+            other_sessions: v["otherSessions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| serde_json::from_value(s.clone()).ok())
+                .collect(),
             window_state,
         }
     }
@@ -243,13 +265,21 @@ impl Store {
         vec![]
     }
 
-    pub fn session(&self) -> Option<SessionState> {
-        self.data.lock().unwrap().session.clone()
+    pub fn sessions(&self) -> Vec<SessionState> {
+        let data = self.data.lock().unwrap();
+        data.session
+            .iter()
+            .chain(&data.other_sessions)
+            .cloned()
+            .collect()
     }
 
-    pub fn set_session(&self, session: SessionState) {
-        self.data.lock().unwrap().session = Some(session);
-        self.save();
+    pub fn set_sessions(&self, sessions: Vec<SessionState>) -> std::io::Result<()> {
+        let mut data = self.data.lock().unwrap();
+        let mut sessions = sessions.into_iter();
+        data.session = sessions.next();
+        data.other_sessions = sessions.collect();
+        self.write(&data)
     }
 
     pub fn window_state(&self) -> WindowState {
@@ -284,15 +314,18 @@ fn immediate_restart_keeps_latest_changes() {
     let store = Store::new(dir.path().into());
     store.set_settings(serde_json::json!({"editorFontSize":22}));
     store.add_recent("a.md", "file");
-    store.set_session(SessionState {
-        root: None,
-        files: vec!["a.md".into()],
-        active: Some("a.md".into()),
-    });
+    store
+        .set_sessions(vec![SessionState {
+            root: None,
+            files: vec!["a.md".into()],
+            active: Some("a.md".into()),
+            ..Default::default()
+        }])
+        .unwrap();
     let reopened = Store::new(dir.path().into());
     assert_eq!(reopened.settings().editor_font_size, 22.);
     assert_eq!(reopened.recent()[0].path, "a.md");
-    assert_eq!(reopened.session().unwrap().active.as_deref(), Some("a.md"));
+    assert_eq!(reopened.sessions()[0].active.as_deref(), Some("a.md"));
 }
 
 mod migration;

@@ -24,6 +24,9 @@ interface Tracked {
 }
 
 const tracked = new Map<string, Tracked>()
+export function backupIdFor(tabId: string): string | undefined {
+  return tracked.get(tabId)?.backupId
+}
 const pending = new Set<Promise<unknown>>()
 let started = false
 /**

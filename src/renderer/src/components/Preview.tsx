@@ -11,6 +11,7 @@ import { basename } from '@/lib/path'
 import {
   invalidateAnchors,
   onPreviewScroll,
+  previewScrollPositions as scrollPositions,
   scrollPreviewToLine,
   setDriver,
   setPreviewElements
@@ -26,7 +27,6 @@ import { clipboardKey, copyImage, revealLabel, spliceLines, tableItems } from '@
 import { parseTable, tableEnd } from '@/editor/table'
 import { ASSET_SCHEME } from '@shared/constants'
 
-const scrollPositions = new Map<string, number>()
 /** Per tab: start lines of blocks currently shown as Markdown source. */
 const sourceToggles = new Map<string, Set<number>>()
 

@@ -53,8 +53,13 @@ pub fn load_startup_backups(dir: &PathBuf) {
     *PENDING.lock().unwrap() = found;
 }
 
-pub fn claim_backups() -> Vec<BackupEntry> {
-    std::mem::take(&mut *PENDING.lock().unwrap())
+pub fn claim_backups(reserved: &std::collections::HashSet<&str>) -> Vec<BackupEntry> {
+    let mut pending = PENDING.lock().unwrap();
+    let (keep, claimed) = pending
+        .drain(..)
+        .partition(|b| reserved.contains(b.id.as_str()));
+    *pending = keep;
+    claimed
 }
 
 pub fn backups_dir(app_data: &PathBuf) -> PathBuf {
@@ -103,6 +108,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn claim_backups() -> Vec<BackupEntry> {
+        super::claim_backups(&Default::default())
+    }
+
     #[test]
     fn stash_is_claimed_once_by_the_next_window_and_survives_restart() {
         let id = uuid::Uuid::new_v4().to_string();
@@ -120,6 +129,7 @@ mod tests {
         assert!(stash_backups(&dir, vec![id.clone(), "missing".into()]).is_err());
         assert!(claim_backups().is_empty());
         stash_backups(&dir, vec![id.clone(), id.clone()]).unwrap();
+        assert!(super::claim_backups(&[id.as_str()].into()).is_empty());
         let restored = claim_backups();
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].content, "last edit");
