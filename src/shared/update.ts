@@ -1,88 +1,46 @@
-/** Format of latest.json published next to the content-addressed file store. */
-export interface UpdateFile {
-  /** Path relative to the app root, e.g. "out/renderer/assets/index-abc.js". */
-  path: string
-  sha256: string
-  size: number
-  /** Size of files/<sha256>.gz on the server. */
-  gzSize: number
-  /**
-   * Absolute URL of the gzip blob. Set for GitHub Releases feeds, where each blob is a release
-   * asset of the release that first shipped it; otherwise the blob is `files/<sha256>.gz`.
-   */
-  url?: string
-}
-
-export interface FullPackage {
-  name: string
-  /** Relative to the update base URL, or absolute. */
-  url: string
-  sha512: string
-  size: number
-}
-
-export interface UpdateManifest {
-  schema: 1
-  version: string
-  date: string
-  notes?: string | Record<string, string>
-  /** Electron runtime the app files were built for; hot updates require an exact match. */
-  electron: string
-  /** Minimum bootstrap contract version (see src/bootstrap/index.ts). */
-  bootstrapApi: number
-  files: UpdateFile[]
-  /**
-   * Installers used when a hot update is impossible, keyed by `${process.platform}-${process.arch}`:
-   * the macOS .zip, the Windows NSIS .exe and the Linux AppImage, which the updater installs by
-   * itself. `linux-<arch>-deb` is offered to installs from the .deb package instead.
-   */
-  full?: Record<string, FullPackage>
-}
-
-export type UpdateStatus =
-  | 'idle'
-  | 'disabled'
-  | 'checking'
-  | 'up-to-date'
-  | 'available'
-  | 'downloading'
-  | 'ready'
-  | 'full-available'
-  | 'full-downloading'
-  | 'full-ready'
-  | 'error'
-
+/** Snapshot broadcast by the process-wide Tauri updater. */
 export interface UpdateState {
-  status: UpdateStatus
+  status: 'idle' | 'disabled' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'ready' | 'restarting' | 'error'
   currentVersion: string
-  baseVersion: string
-  /** Running code came from an incremental update. */
-  hot: boolean
-  latestVersion?: string
-  notes?: string
-  /** Bytes to download / downloaded so far for the current operation. */
-  total?: number
+  latestVersion?: string | null
+  notes?: string | null
+  total?: number | null
   downloaded?: number
-  filesTotal?: number
-  filesToDownload?: number
-  /** Size of the full installer, for comparison. */
-  fullSize?: number
-  installerPath?: string
-  /** The downloaded installer is applied by the updater on restart (no manual steps). */
-  autoInstall?: boolean
-  /** Where updates come from: "GitHub imxiangli/MarkFlow" or the configured URL. */
-  source?: string
-  error?: string
-  /** Reason the updater is disabled: 'no-url' | 'dev'. */
-  disabledReason?: string
+  source: string
+  error?: string | null
+  disabledReason?: 'no-url' | 'dev' | 'package-manager' | null
   lastChecked?: number
+  autoRestart?: boolean
+  generation?: number
 }
 
-export function compareVersions(a: string, b: string): number {
-  const pa = a.split(/[.+-]/).map((n) => parseInt(n, 10) || 0)
-  const pb = b.split(/[.+-]/).map((n) => parseInt(n, 10) || 0)
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0)
+export function updatePercent(u: UpdateState): number | null {
+  return u.total ? Math.min(100, Math.round(((u.downloaded ?? 0) / u.total) * 100)) : null
+}
+
+/** Only run while a manual update is waiting. A busy window can revoke its
+ * vote while the other windows are still saving or editing. */
+export function watchUpdateIdle(events: EventTarget, isIdle: () => boolean, report: (idle: boolean) => void): () => void {
+  let since = Date.now()
+  let reported = false
+  const activity = () => {
+    since = Date.now()
+    if (reported) {
+      reported = false
+      report(false)
+    }
   }
-  return 0
+  const inputs = ['keydown', 'pointerdown', 'wheel', 'input']
+  for (const type of inputs) events.addEventListener(type, activity, true)
+  const timer = setInterval(() => {
+    if (!isIdle()) activity()
+    else if (!reported && Date.now() - since >= 3000) {
+      reported = true
+      report(true)
+    }
+  }, 250)
+  return () => {
+    clearInterval(timer)
+    for (const type of inputs) events.removeEventListener(type, activity, true)
+  }
 }

@@ -133,6 +133,8 @@ pub fn show_window(win: &WebviewWindow, state: &SharedState, theme: &str) {
             drop(focused);
             if *state.quitting.lock() && !state.windows.lock().is_empty() {
                 close_next_window(&app, &state);
+            } else {
+                crate::updater_ext::restart_if_idle(&app);
             }
         }
         _ => {}
@@ -167,7 +169,7 @@ fn close_next_window(app: &AppHandle, state: &SharedState) {
             return;
         }
     }
-    crate::updater_ext::cancel_install();
+    crate::updater_ext::cancel_install(app);
     *state.quitting.lock() = false;
 }
 

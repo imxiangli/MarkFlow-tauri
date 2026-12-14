@@ -1,0 +1,2 @@
+# pnpm release runs the same script as npm. Keep package-lock.json as the only dependency lockfile.
+verifyDepsBeforeRun: false

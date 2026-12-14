@@ -562,6 +562,13 @@ export function cycleTab(delta: number): void {
 
 let closing = false
 
+export function idleForUpdate(): boolean {
+  const s = getState()
+  return s.ready && !closing && !saving.size && !checking.size && !blockEditFlush &&
+    !exportingPdf && !exportingHtml && !s.forceLight &&
+    !s.tabs.some((tab) => tab.loading !== undefined || isDirty(tab))
+}
+
 export async function handleBeforeClose(): Promise<void> {
   if (closing) return
   closing = true
@@ -1230,22 +1237,27 @@ export async function printDocument(): Promise<void> {
   }
 }
 
+let exportingHtml = false
 export async function exportHtml(): Promise<void> {
+  if (exportingHtml) return
   const tab = activeTab()
   if (!tab || tab.kind !== 'markdown' || largeBlocked(tab)) return
   const s = getState()
   const dir = tab.path ? dirname(tab.path) : (s.root ?? s.homeDir)
-  const target = await api.showSaveDialog(join(dir, exportBaseName(tab) + '.html'), [
-    { name: 'HTML', extensions: ['html', 'htm'] }
-  ])
-  if (!target) return
+  exportingHtml = true
   try {
+    const target = await api.showSaveDialog(join(dir, exportBaseName(tab) + '.html'), [
+      { name: 'HTML', extensions: ['html', 'htm'] }
+    ])
+    if (!target) return
     const { buildStandaloneHtml } = await import('@/lib/exportHtml')
     const html = await withPreviewVisible(async () => buildStandaloneHtml(exportBaseName(tab), dirname(target)))
     await api.writeFile(target, html)
     toast(t('toast.exported', { path: target }), 'success', 4000)
   } catch (e) {
     toast(t('toast.exportFailed', { msg: errMsg(e) }), 'error')
+  } finally {
+    exportingHtml = false
   }
 }
 

@@ -34,6 +34,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "resources": { "../LICENSE": "LICENSE", "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md" },
     "icon": [
@@ -48,5 +49,12 @@
       "signingIdentity": null
     }
   },
-  "plugins": { "updater": { "pubkey": "", "endpoints": [] } }
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFDRTlCQjRERTMyNDA0NTUKUldSVkJDVGpUYnZwck5JKzZ2UWh6OVNQSy9wU1FmNFRvcUNJa0QrZWZuTXZReFdUY3c1M28vNWgK",
+      "endpoints": ["https://github.com/imxiangli/MarkFlow-tauri/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
+  }
 }

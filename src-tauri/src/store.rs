@@ -62,7 +62,7 @@ impl Default for Settings {
             sidebar_width: 260.0,
             split_ratio: 0.5,
             auto_check_updates: true,
-            auto_download_updates: true,
+            auto_download_updates: false,
             update_url: String::new(),
             dblclick_to_edit: true,
         }

@@ -118,8 +118,8 @@ pub fn mf_close_window(app: AppHandle, state: State<'_, SharedState>, window_lab
 }
 
 #[tauri::command]
-pub fn mf_close_cancelled(state: State<'_, SharedState>) -> Result<(), String> {
-    crate::updater_ext::cancel_install();
+pub fn mf_close_cancelled(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    crate::updater_ext::cancel_install(&app);
     *state.quitting.lock() = false;
     Ok(())
 }
@@ -713,6 +713,11 @@ pub async fn mf_update_check(app: AppHandle) -> Result<Value, String> {
 #[tauri::command]
 pub async fn mf_update_download(app: AppHandle) -> Result<Value, String> {
     crate::updater_ext::download(&app).await
+}
+
+#[tauri::command]
+pub fn mf_update_idle(app: AppHandle, window: WebviewWindow, generation: u64, idle: bool) {
+    crate::updater_ext::report_idle(&app, window.label(), generation, idle);
 }
 
 #[tauri::command]

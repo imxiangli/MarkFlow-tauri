@@ -250,6 +250,7 @@ export function installMarkFlowBridge(): void {
     getUpdateState: () => invoke('mf_update_state'),
     checkForUpdates: () => invoke('mf_update_check'),
     downloadUpdate: () => invoke('mf_update_download'),
+    reportUpdateIdle: (generation, idle) => invoke('mf_update_idle', { generation, idle }),
     installUpdate: () => invoke('mf_update_install'),
     onUpdateState: (cb) => on('mf:update-state', cb),
 

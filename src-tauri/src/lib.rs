@@ -149,6 +149,7 @@ pub fn run() {
             commands::mf_update_state,
             commands::mf_update_check,
             commands::mf_update_download,
+            commands::mf_update_idle,
             commands::mf_update_install,
             commands::mf_show_open_file,
             commands::mf_show_open_folder,

@@ -8,7 +8,7 @@ import { activeTab, isDirty, isEditable, isNewDocument, setState, useStore, type
 import { ENCODING_LABELS } from '@shared/constants'
 import type { LineEnding, TextEncoding } from '@shared/types'
 import { openContextMenu, type MenuItem } from './ContextMenu'
-import { updatePercent } from './UpdatePanel'
+import { describeUpdate } from './UpdatePanel'
 
 const ENCODINGS = Object.keys(ENCODING_LABELS) as TextEncoding[]
 
@@ -74,19 +74,35 @@ function UpdateIndicator() {
   const t = useT()
   const u = useStore((s) => s.update)
   if (!u) return null
-  let label = ''
-  if (u.status === 'downloading' || u.status === 'full-downloading') label = t('status.updating', { percent: updatePercent(u) })
-  else if (u.status === 'ready' || (u.status === 'full-ready' && u.autoInstall))
-    label = t('status.updateReady', { version: u.latestVersion ?? '' })
-  else if (u.status === 'available' || u.status === 'full-available' || u.status === 'full-ready')
-    label = t('status.updateAvailable', { version: u.latestVersion ?? '' })
-  if (!label) return null
+  const version = 'v' + u.currentVersion
+  if (u.status === 'disabled') return <span title={describeUpdate(u, t)}>{version}</span>
+  const available = u.status === 'available'
+  const ready = u.status === 'ready'
+  const busy = u.status === 'checking' || u.status === 'downloading' || u.status === 'restarting'
+  const target = { version: u.latestVersion ?? '' }
+  let label = version
+  let title = t('update.checkHint')
+  if (available) {
+    label = t('status.updateAvailable', target)
+    title = u.error ? t('update.error', { msg: u.error }) : t('update.download')
+  } else if (ready) {
+    label = t('status.updateReady', target)
+    title = describeUpdate(u, t)
+  } else if (u.status === 'error') {
+    label = t('status.updateFailed')
+    title = describeUpdate(u, t)
+  } else if (u.status !== 'idle') {
+    label = describeUpdate(u, t)
+  }
   return (
     <button
-      className={`status-update ${u.status}`}
+      className={`${available || ready || busy ? 'status-update' : 'status-btn'} ${u.status}`}
+      title={title}
+      disabled={busy}
       onClick={() => {
-        if (u.status === 'ready' || (u.status === 'full-ready' && u.autoInstall)) void window.mf.installUpdate()
-        else setState({ settingsOpen: true, settingsSection: 'update' })
+        if (ready) void window.mf.installUpdate()
+        else if (available) void window.mf.downloadUpdate()
+        else void window.mf.checkForUpdates()
       }}
     >
       {label}

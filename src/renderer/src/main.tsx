@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import { watchUpdateIdle, type UpdateState } from '@shared/update'
 import 'katex/dist/katex.min.css'
 import './styles/tokens.css'
 import './styles/app.css'
@@ -9,6 +10,7 @@ import {
   applySettings,
   handleBeforeClose,
   handleFileChanged,
+  idleForUpdate,
   openFile,
   openFolder,
   openPathsHere,
@@ -66,10 +68,22 @@ async function bootstrap(): Promise<void> {
     opening = opening.then(() => openPathsHere(paths)).catch((error) => console.warn('[open-paths]', error))
   })
   api.onBeforeClose(() => void handleBeforeClose())
-  api.onUpdateState((update) => setState({ update }))
-  void api.getUpdateState().then((update) => setState({ update }))
+  let stopIdleWatch: (() => void) | undefined
+  const applyUpdate = (update: UpdateState) => {
+    stopIdleWatch?.()
+    stopIdleWatch = undefined
+    setState({ update })
+    const generation = update.generation
+    if (update.status === 'ready' && update.autoRestart && generation !== undefined) {
+      stopIdleWatch = watchUpdateIdle(window, idleForUpdate, (idle) => void api.reportUpdateIdle(generation, idle))
+    }
+  }
+  api.onUpdateState(applyUpdate)
 
   await api.whenBridgeListenersReady()
+  void api.getUpdateState().then((update) => {
+    if (!getState().update) applyUpdate(update)
+  })
 
   // Restore the previous session only when no launch paths were passed (matches Electron).
   const launchPaths = init.openPaths ?? []

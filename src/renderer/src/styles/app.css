@@ -1906,6 +1906,12 @@ html.mf-print-export .preview-scroll .markdown-body {
   font-size: 11px;
   cursor: pointer;
 }
+.status-update:disabled {
+  cursor: progress;
+}
+.statusbar .status-btn.error {
+  color: var(--danger);
+}
 .status-update.ready {
   background: var(--accent);
   color: var(--accent-text);
@@ -1922,13 +1928,6 @@ html.mf-print-export .preview-scroll .markdown-body {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-.update-badge {
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 .update-status {
   margin: 10px 0 8px;

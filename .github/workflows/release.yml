@@ -1,0 +1,123 @@
+name: Release
+
+# A manual run on a branch builds and verifies the packages without publishing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check versions and repository
+        run: node scripts/release-manifest.mjs check
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:update
+
+  bundle:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-aarch64
+            os: macos-latest
+            bundles: app,dmg
+          - platform: darwin-x86_64
+            os: macos-15-intel
+            bundles: app,dmg
+          - platform: windows-x86_64
+            os: windows-latest
+            bundles: nsis
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            bundles: appimage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev patchelf build-essential file
+      - run: rustup default stable
+      - run: npm ci
+      - run: npm run tauri -- build --ci --no-bundle -- --locked
+      - name: Bundle and sign updater packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- bundle --ci --bundles ${{ matrix.bundles }}
+      - run: node scripts/release-manifest.mjs stage ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.platform }}
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0
+
+  manifest:
+    needs: bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundle-*
+          path: release
+          merge-multiple: true
+      - name: Verify every signed package and write latest.json
+        run: node scripts/release-manifest.mjs manifest
+      - uses: actions/upload-artifact@v7
+        with:
+          name: latest
+          path: release/latest.json
+          if-no-files-found: error
+      - name: Publish the complete draft in this repository
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              echo "::error::Refusing to replace a published release"
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --verify-tag --draft --title "MarkFlow $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false --latest

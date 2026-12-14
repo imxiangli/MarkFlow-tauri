@@ -65,7 +65,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 260,
   splitRatio: 0.5,
   autoCheckUpdates: true,
-  autoDownloadUpdates: true,
+  autoDownloadUpdates: false,
   updateUrl: '',
   dblclickToEdit: true
 }
@@ -461,6 +461,7 @@ export interface MarkFlowAPI {
   getUpdateState(): Promise<UpdateState>
   checkForUpdates(): Promise<UpdateState>
   downloadUpdate(): Promise<UpdateState>
+  reportUpdateIdle(generation: number, idle: boolean): Promise<void>
   installUpdate(): Promise<void>
   onUpdateState(cb: (state: UpdateState) => void): () => void
 

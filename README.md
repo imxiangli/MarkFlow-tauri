@@ -4,9 +4,33 @@
 
 阅读时，**双击段落就能原地修改**，只有这一段会显示 Markdown 源码。写技术文档时，切到**分栏**，左边写 Markdown，右边实时预览公式和图表。
 
-[快速上手](#快速上手) · [Markdown 语法示例](docs/markdown-guide.zh-CN.md) · [快捷键](docs/shortcuts.md) · [从源码运行](#从源码运行) · [功能对齐路线图](ROADMAP.md)
+[下载安装](#下载安装) · [快速上手](#快速上手) · [Markdown 语法示例](docs/markdown-guide.zh-CN.md) · [快捷键](docs/shortcuts.md) · [从源码运行](#从源码运行) · [功能对齐路线图](ROADMAP.md)
 
 ![MarkFlow 分栏模式，左侧是文件树，中间是 Markdown 源码，右侧实时显示 Mermaid 流程图和时序图](docs/screenshot.png)
+
+## 下载安装
+
+从本仓库的 [GitHub Releases](https://github.com/imxiangli/MarkFlow-tauri/releases/latest) 下载对应系统的安装包。
+
+| 系统 | 安装方式 |
+| --- | --- |
+| macOS | Apple 芯片下载 `_aarch64.dmg`，Intel 芯片下载 `_x64.dmg`。打开后把 MarkFlow 拖到「应用程序」文件夹。 |
+| Windows x64 | 运行 `_x64-setup.exe` 安装程序。 |
+| Linux x64 | 下载 `.AppImage`，赋予文件执行权限后运行。 |
+
+**macOS 首次安装**时，请先确认安装包来自上方的官方发布页。当前版本未经 Apple 公证，需要在「终端」中执行以下命令，移除 MarkFlow 的隔离属性，然后从「应用程序」中打开它。
+
+```sh
+sudo xattr -rd com.apple.quarantine /Applications/MarkFlow\.app
+```
+
+## 自动更新
+
+MarkFlow 默认在启动 10 秒后检查更新，之后每 6 小时检查一次。发现新版本时，点击状态栏的「更新到 v…」即可下载并重启。也可以在「设置 → 更新」开启后台下载，下载完成后自行选择重启时间。
+
+点击状态栏版本号或菜单里的「检查更新…」会手动检查并自动下载新版本。所有窗口保存完毕、空闲 3 秒后，MarkFlow 会自动重启。也可以点击「重启以更新」立即进入保存确认流程。取消关闭会保留当前进程已下载的更新。
+
+维护者在 `main` 上提交代码后，运行 **`pnpm release`**，输入 `y` 确认即可发版。详见[发版说明](docs/update-server.md)。
 
 ## 快速上手
 
@@ -91,13 +115,11 @@ npm ci
 npm run tauri dev
 ```
 
-如需生成安装包，运行 `npm run tauri build`，构建产物位于 `src-tauri/target/release/bundle/`。
+本地试打包可运行 `npm run tauri -- build --no-sign`，构建产物位于 `src-tauri/target/release/bundle/`。正式安装包由本仓库的 [Release 工作流](.github/workflows/release.yml) 构建并生成更新签名。
 
-## 迁入旧版数据与更新
+## 迁入旧版数据
 
 在「设置 → 高级」选择「导入旧版 MarkFlow 数据」，选择包含 `markflow-config.json` 或 `backups` 的旧版数据目录。macOS 通常位于 `~/Library/Application Support/MarkFlow`。导入会应用旧版偏好，保留当前更新地址，并在最近记录未满 20 条时追加旧记录。下次启动会合并会话，恢复未保存的草稿。每个配置目录仅导入一次，原目录保持不变。
-
-在线更新默认关闭。发布配置与适用平台见[更新说明](docs/update-server.md)。
 
 ## 许可证
 

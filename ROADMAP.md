@@ -65,7 +65,7 @@
 - [x] **20　关于与许可**　macOS Release 包内 [LICENSE](LICENSE) 和 [第三方声明](THIRD_PARTY_NOTICES.md) 与源码逐字节一致。隔离应用读取分别为 1065、350794 个字符。Linux 安装包内也有这两个文件。
 - [x] **D7　旧版数据迁入**　「设置 → 高级」可选择旧版目录。旧偏好保留当前更新源，最近记录和会话去重合并，草稿重新分配 ID。取消选择不写入，损坏的备份中止导入，重复导入不产生副本。见[迁入与重启测试](src-tauri/src/store/migration.rs#L114)。
 - [x] **D6　Windows 与 Linux**　Debian 12 ARM64 安装 1.2.1 调试版 .deb，实测中文路径、第二实例分发、PNG 图标、39 项默认关联设置及还原。PDF 在选择路径前报告不支持。Windows 11 ARM64 实测 1.2.1 x64 调试包安装、默认应用列表、图标、中文路径、第二实例分发与卸载。59 项关联和 3 项右键菜单通过注册及清理检查，原有默认值和旧版快捷方式保留。[Windows 验收记录](docs/windows-d6.md)说明了调试包的验证范围。见[关联清单](tests/file-associations.test.ts#L107)和[还原测试](src-tauri/src/default_app/linux.rs#L143)。
-- [x] **D2　更新与重启**　按约定未配置时禁用。macOS 隔离包通过临时密钥和环回测试服务验证自动和手动检查、下载进度、自定义源、错误签名、连接失败和取消退出。安装后从 1.2.1 重启到 1.2.2 并恢复原文档。正式渠道要求 HTTPS，尚未接入生产服务。仅支持签名完整包，Electron 增量更新保持禁用。见[发布配置](docs/update-server.md)。
+- [x] **D2　更新与重启**　按约定未配置时禁用。macOS 隔离包通过临时密钥和环回测试服务验证自动和手动检查、下载进度、自定义源、错误签名、连接失败和取消退出。安装后从 1.2.1 重启到 1.2.2 并恢复原文档。现已接入本仓库 GitHub Releases 的 HTTPS 清单，首次线上升级待发版验证。仅支持签名完整包，Electron 增量更新保持禁用。见[发布配置](docs/update-server.md)。
 
 **发布核对**　按平台记录安装包版本、操作系统、验证结果和已知限制。首次迁入前验证备份恢复，启用自动更新前验证失败和取消均不会触发安装或丢弃未保存内容。
 
@@ -87,4 +87,4 @@
 | --- | --- |
 | Rust 后端 | `cargo test --manifest-path src-tauri/Cargo.toml`，核对落盘字节、权限、冲突结果和配置 |
 | 前端与共享逻辑 | `npm run typecheck` 和 `node --test tests/*.test.ts`，覆盖索引、渲染与交互状态 |
-| 桌面应用 | 用 `npm run tauri dev` 验证原生交互，再用 `npm run tauri build` 生成的安装包核对系统与发布功能 |
+| 桌面应用 | 用 `npm run tauri dev` 验证原生交互，再用 `npm run tauri -- build --no-sign` 生成的安装包核对系统与发布功能 |
