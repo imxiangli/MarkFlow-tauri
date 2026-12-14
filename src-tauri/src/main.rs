@@ -1,5 +1,5 @@
-// Prevents additional console window on Windows in release, DO NOT REMOVE!!
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Installed debug builds should also start without a separate console.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 fn main() {
     markflow_tauri_lib::run()

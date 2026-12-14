@@ -2601,6 +2601,8 @@ dependencies = [
  "trash",
  "urlencoding",
  "uuid",
+ "windows-sys 0.61.2",
+ "windows-version",
 ]
 
 [[package]]

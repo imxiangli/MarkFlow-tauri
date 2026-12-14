@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod windows_theme;
+
 use crate::app_state::SharedState;
 use crate::locale::{cmd_def, cmd_label, key_of, to_accelerator, tr};
 use crate::windows;
@@ -400,6 +403,9 @@ pub fn rebuild_menu(app: &AppHandle, state: &SharedState) -> Result<(), String> 
     let top: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = subs.iter().map(|s| s as _).collect();
     let menu = Menu::with_items(app, &top).map_err(|e| e.to_string())?;
     app.set_menu(menu).map_err(|e| e.to_string())?;
+    // Replacing the native menu also replaces its per-window theme state.
+    #[cfg(windows)]
+    windows_theme::sync(app, &theme)?;
     Ok(())
 }
 
