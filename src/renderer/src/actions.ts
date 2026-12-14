@@ -244,6 +244,18 @@ async function startLargeLoad(tabId: string, path: string, encoding?: TextEncodi
   }
 }
 
+/** The native router marks a folder as this window's before the page opens it. When the
+ * page then gives up, release that claim, or later clicks on the folder find an owner
+ * that shows nothing. */
+async function releaseWorkspaceClaim(): Promise<void> {
+  if (getState().root) return
+  try {
+    await api.closeWorkspace()
+  } catch (e) {
+    console.warn('[workspace]', e)
+  }
+}
+
 export async function openFolder(root: string, opts: { quiet?: boolean } = {}): Promise<void> {
   try {
     const tree = await api.openWorkspace(root, scanOptions())
@@ -256,7 +268,19 @@ export async function openFolder(root: string, opts: { quiet?: boolean } = {}): 
     }))
   } catch (e) {
     toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
+    await releaseWorkspaceClaim()
   }
+}
+
+/** Another request for the folder this window owns: show it instead of reopening it. */
+export async function revealFolder(path: string): Promise<void> {
+  const { root } = getState()
+  if (root && samePath(root, path)) {
+    setState({ sidebarVisible: true, sidebarPanel: 'files' })
+    return
+  }
+  // The native side thinks this window owns the folder but it never opened (or was closed).
+  await openFolder(path)
 }
 
 export async function closeFolder(): Promise<void> {
@@ -635,9 +659,14 @@ async function prepareClose(): Promise<boolean> {
 /** Build the tab strip once, without activating intermediate files, changing
  * recent-file order or opening a parent folder that the user had closed. */
 export async function restoreSession(session: SessionState | null, backups: BackupEntry[]) {
-  if (session?.root && (await api.stat(session.root))?.isDirectory) {
-    await openFolder(session.root, { quiet: true })
-  }
+  // The native side reserved this folder for the window. Scan it while the tabs are
+  // rebuilt, and give the claim back when it is gone (deleted, unmounted volume).
+  const folderOpened = session?.root
+    ? (async () => {
+        if ((await api.stat(session.root!))?.isDirectory) await openFolder(session.root!, { quiet: true })
+        else await releaseWorkspaceClaim()
+      })()
+    : null
   const adopted = new Map<string, { backupId: string; content: string; path: string | null }>()
   const tabs: Tab[] = []
   let activeId: string | null = null
@@ -685,6 +714,7 @@ export async function restoreSession(session: SessionState | null, backups: Back
     tabs.push(tab)
     if (active) activeId = tab.id
   }
+  await folderOpened
   setState({
     tabs,
     activeId: activeId ?? tabs.at(-1)?.id ?? null,

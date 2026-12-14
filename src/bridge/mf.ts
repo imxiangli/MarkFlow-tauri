@@ -106,6 +106,7 @@ export function installMarkFlowBridge(): void {
     },
     forwardOpenPaths: (paths) => invoke('mf_forward_open_paths', { paths }),
     onOpenPaths: (cb) => on('mf:open-paths', cb),
+    onRevealFolder: (cb) => on('mf:reveal-folder', cb),
     onMenuCommand: (cb) =>
       on('mf:menu-command', (payload) => {
         const [cmd, arg] = payload as [MenuCommand, unknown]

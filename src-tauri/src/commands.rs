@@ -393,46 +393,66 @@ pub async fn mf_open_workspace(
     root: String,
     options: ScanOptions,
 ) -> Result<TreeNode, String> {
-    let label = window.label();
-    let tree = scan_folder(&root, &options)?;
-    let paths = tree_paths_from(&tree);
-    let key = AppState::norm_path(&root).into();
-    let (old_watcher, scan_options) = state.with_window(label, |ctx| {
-        ctx.workspace_key = Some(key);
-        ctx.root = Some(root.clone());
-        *ctx.scan_options.write() = options;
-        ctx.tree_paths = paths;
-        (ctx.watcher.take(), ctx.scan_options.clone())
-    })?;
-    // Drop the previous watcher after releasing the window lock. Its thread can
-    // still be reporting a change, and dropping it while that lock is held hangs.
-    drop(old_watcher);
-    crate::windows::attach_workspace_watcher(&app, &state, label, &root, scan_options);
+    let label = window.label().to_string();
+    let shared: SharedState = state.inner().clone();
+    // Scanning, stopping the old watcher and starting the new one all touch the
+    // disk or join threads. Keep them off the async runtime so other commands,
+    // including the ready signal of a starting window, are not delayed.
+    let tree = {
+        let (app, label, root) = (app.clone(), label.clone(), root.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let tree = scan_folder(&root, &options)?;
+            let paths = tree_paths_from(&tree);
+            let key = AppState::norm_path(&root).into();
+            let (old_watcher, scan_options) = shared.with_window(&label, |ctx| {
+                ctx.workspace_key = Some(key);
+                ctx.root = Some(root.clone());
+                *ctx.scan_options.write() = options;
+                ctx.tree_paths = paths;
+                (ctx.watcher.take(), ctx.scan_options.clone())
+            })?;
+            // Drop the previous watcher after releasing the window lock. Its thread can
+            // still be reporting a change, and dropping it while that lock is held hangs.
+            drop(old_watcher);
+            crate::windows::attach_workspace_watcher(&app, &shared, &label, &root, scan_options);
+            Ok::<_, String>(tree)
+        })
+        .await
+        .map_err(|e| e.to_string())??
+    };
     let recent = state.store.add_recent(&root, "folder");
     broadcast(&app, "mf:recent-changed", recent);
-    crate::menu::rebuild_menu(&app, &state);
+    let _ = crate::menu::rebuild_menu(&app, &state);
     Ok(tree)
 }
 
 #[tauri::command]
-pub fn mf_refresh_workspace(
+pub async fn mf_refresh_workspace(
     state: State<'_, SharedState>,
     window: WebviewWindow,
     options: ScanOptions,
 ) -> Result<Option<TreeNode>, String> {
-    crate::windows::refresh_workspace_tree(&state, window.label(), Some(options))
+    let shared: SharedState = state.inner().clone();
+    let label = window.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::windows::refresh_workspace_tree(&shared, &label, Some(options))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn mf_close_workspace(state: State<'_, SharedState>, window: WebviewWindow) -> Result<(), String> {
+pub async fn mf_close_workspace(state: State<'_, SharedState>, window: WebviewWindow) -> Result<(), String> {
     let old_watcher = state.with_window(window.label(), |ctx| {
         ctx.workspace_key = None;
         ctx.root = None;
         ctx.tree_paths.clear();
         ctx.watcher.take()
     })?;
-    drop(old_watcher);
-    Ok(())
+    // Stopping a native watcher joins its thread.
+    tauri::async_runtime::spawn_blocking(move || drop(old_watcher))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

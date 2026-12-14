@@ -395,6 +395,8 @@ export interface MarkFlowAPI {
   whenBridgeListenersReady(): Promise<void>
   forwardOpenPaths(paths: string[]): Promise<void>
   onOpenPaths(cb: (paths: string[]) => void): () => void
+  /** The folder is already this window's workspace: bring its sidebar forward. */
+  onRevealFolder(cb: (path: string) => void): () => void
   onMenuCommand(cb: (cmd: MenuCommand, arg?: unknown) => void): () => void
   onBeforeClose(cb: () => void): () => void
   onSettingsChanged(cb: (settings: Settings) => void): () => void

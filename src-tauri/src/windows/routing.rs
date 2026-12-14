@@ -61,6 +61,9 @@ pub(super) struct OpenRequest {
 pub(super) struct OpenPlan {
     pub create: Vec<String>,
     pub send: Vec<(String, Vec<String>)>,
+    /// Folders that a ready window already owns: (window, folder). The window
+    /// keeps its tree but must still show the folder, or the click looks dead.
+    pub reveal: Vec<(String, String)>,
     pub focus: Option<String>,
 }
 
@@ -92,11 +95,16 @@ impl OpenRequest {
             .map(|(label, _)| label.clone());
 
         for (folder, key) in self.folders {
-            if let Some((label, _)) = windows
+            if let Some((label, w)) = windows
                 .iter()
                 .find(|(_, w)| w.workspace_key.as_ref() == Some(&key))
             {
-                // The folder is already open. Leave its tree and selection alone.
+                // The folder is already open. Leave its tree and selection alone,
+                // but let a ready window bring the sidebar forward. A window that
+                // is still starting restores or opens it by itself.
+                if w.ready {
+                    plan.reveal.push((label.clone(), folder));
+                }
                 plan.focus = Some(label.clone());
                 fallback = Some(label.clone());
                 continue;
@@ -198,6 +206,18 @@ mod tests {
 
         let plan = request(&["notes"], &[]).route(&mut windows, "b");
         assert!(plan.send.is_empty() && plan.create.is_empty());
+        assert_eq!(plan.focus.as_deref(), Some("a"));
+        // The owner is told to show the folder, so the click is never silent.
+        assert_eq!(plan.reveal, [("a".into(), "notes".to_string())]);
+    }
+
+    #[test]
+    fn already_open_folder_is_not_revealed_in_a_window_that_is_still_starting() {
+        let mut starting = window(Some("notes"));
+        starting.ready = false;
+        let mut windows = Windows::from([("a".into(), starting)]);
+        let plan = request(&["notes"], &[]).route(&mut windows, "a");
+        assert!(plan.reveal.is_empty() && plan.send.is_empty() && plan.create.is_empty());
         assert_eq!(plan.focus.as_deref(), Some("a"));
     }
 

@@ -5,6 +5,7 @@ import './styles/tokens.css'
 import './styles/app.css'
 import './styles/markdown.css'
 import { App } from './App'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { Logo } from './components/Logo'
 import {
   applySettings,
@@ -13,6 +14,7 @@ import {
   idleForUpdate,
   openPathsHere,
   restoreSession,
+  revealFolder,
   runMenuCommand,
   startPersistence
 } from './actions'
@@ -21,6 +23,9 @@ import { installShortcuts } from './lib/shortcuts'
 import { startTheme } from './lib/theme'
 import { configureScrollSync } from './lib/scrollSync'
 import { activeViewMode, getState, setState } from './store'
+
+/** Restoring tabs may wait on a slow or unmounted volume. Show the app after this long anyway. */
+const RESTORE_TIMEOUT_MS = 8000
 
 async function bootstrap(): Promise<void> {
   const api = window.mf
@@ -61,6 +66,7 @@ async function bootstrap(): Promise<void> {
   api.onOpenPaths((paths) => {
     opening = opening.then(() => openPathsHere(paths)).catch((error) => console.warn('[open-paths]', error))
   })
+  api.onRevealFolder((path) => void revealFolder(path).catch((error) => console.warn('[reveal-folder]', error)))
   api.onBeforeClose(() => void handleBeforeClose())
   let stopIdleWatch: (() => void) | undefined
   const applyUpdate = (update: UpdateState) => {
@@ -84,16 +90,48 @@ async function bootstrap(): Promise<void> {
   const launchPaths = init.openPaths ?? []
   // Do not expose welcome actions while the previous tabs are being rebuilt.
   const loading = window.setTimeout(() => root.render(<div className="welcome" aria-busy="true"><Logo size={64} /></div>), 200)
-  const adopted = await restoreSession(init.session, init.backups)
+  // Never let a failed or stuck restore keep the window blank, or keep it from
+  // telling the native side it is ready (which would queue every open request forever).
+  const restoring = restoreSession(init.session, init.backups).catch((error) => {
+    console.error('[restore-session]', error)
+    return new Map<string, { backupId: string; content: string; path: string | null }>()
+  })
+  const timedOut = await Promise.race([
+    restoring.then(() => false),
+    new Promise<boolean>((resolve) => window.setTimeout(() => resolve(true), RESTORE_TIMEOUT_MS))
+  ])
   clearTimeout(loading)
-  startBackups(adopted)
 
   setState({ ready: true })
-  root.render(<App />)
+  root.render(
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  )
   installShortcuts()
+  let readySent = false
+  const sendReady = () => {
+    if (readySent) return
+    readySent = true
+    api.rendererReady()
+  }
+  // A stuck restore must not keep open requests queued in the native side forever.
+  if (timedOut) sendReady()
+  // Saving the session before the restore ends would overwrite it with an empty one.
+  const adopted = await restoring
+  startBackups(adopted)
   startPersistence()
-  if (launchPaths.length) await openPathsHere(launchPaths)
-  api.rendererReady()
+  try {
+    if (launchPaths.length) await openPathsHere(launchPaths)
+  } catch (error) {
+    console.warn('[launch-paths]', error)
+  } finally {
+    sendReady()
+  }
 }
 
-void bootstrap()
+bootstrap().catch((error) => {
+  console.error('[bootstrap]', error)
+  const el = document.getElementById('root')
+  if (el) el.textContent = `MarkFlow: ${error instanceof Error ? error.message : String(error)}`
+})

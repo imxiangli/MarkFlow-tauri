@@ -210,6 +210,9 @@ pub fn open_paths(
     for (label, paths) in plan.send {
         emit_to(app, &label, "mf:open-paths", paths);
     }
+    for (label, folder) in plan.reveal {
+        emit_to(app, &label, "mf:reveal-folder", folder);
+    }
     if let Some(win) = plan.focus.and_then(|label| app.get_webview_window(&label)) {
         if win.is_minimized().unwrap_or(false) {
             let _ = win.unminimize();
