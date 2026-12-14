@@ -10,13 +10,17 @@
 
 ## 下载安装
 
-从本仓库的 [GitHub Releases](https://github.com/imxiangli/MarkFlow-tauri/releases/latest) 下载对应系统的安装包。
+从本仓库的 [GitHub Releases](https://github.com/imxiangli/MarkFlow-tauri/releases/latest) 下载对应系统和处理器的安装包，无需安装 Node.js、npm 或 Rust。
 
-| 系统 | 安装方式 |
-| --- | --- |
-| macOS | Apple 芯片下载 `_aarch64.dmg`，Intel 芯片下载 `_x64.dmg`。打开后把 MarkFlow 拖到「应用程序」文件夹。 |
-| Windows x64 | 运行 `_x64-setup.exe` 安装程序。 |
-| Linux x64 | 下载 `.AppImage`，赋予文件执行权限后运行。 |
+| 平台 | 系统要求（建议配置） | 安装方式 |
+| --- | --- | --- |
+| macOS | macOS 11 及以上，搭配 [Safari 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/) 或更高版本。 | Apple 芯片选 `_aarch64.dmg`，Intel 芯片选 `_x64.dmg`。打开后把 MarkFlow 拖到「应用程序」文件夹。 |
+| Windows x64 | Windows 10 或 11，需要 [WebView2 运行时](https://v2.tauri.app/distribute/windows-installer/#downloaded-bootstrapper)。 | 运行 `_x64-setup.exe`。若缺少 WebView2，安装程序会联网下载并安装。 |
+| Linux x86_64 | 推荐 Ubuntu 24.04 或更高版本，需支持 [FUSE](https://docs.appimage.org/user-guide/troubleshooting/fuse.html)。 | 下载 `_amd64.AppImage`，赋予文件执行权限后运行。 |
+
+建议配备 **4 GB 及以上内存**，为安装和更新预留 **500 MB 磁盘空间**。最低配置尚未逐项验证。
+
+阅读和编辑本地 Markdown 文件可离线进行，检查和下载更新需要联网。
 
 **macOS 首次安装**时，请先确认安装包来自上方的官方发布页。当前版本未经 Apple 公证，需要在「终端」中执行以下命令，移除 MarkFlow 的隔离属性，然后从「应用程序」中打开它。
 
