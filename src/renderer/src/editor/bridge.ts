@@ -1,8 +1,8 @@
-import { EditorSelection, type EditorState, type Extension, type Text } from '@codemirror/state'
+import { EditorSelection, EditorState, type Extension, type Text } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { openSearchPanel } from '@codemirror/search'
 import { redo, selectAll, undo } from '@codemirror/commands'
-import type { Tab } from '@/store'
+import { activeTab, type Tab } from '@/store'
 import { runFormat, type FormatCommand } from './commands'
 import { compartments } from './setup'
 
@@ -22,8 +22,9 @@ class EditorBridge {
     const view = this.view
     if (!view || !this.makeState) return
     if (this.currentTabId === tab.id) return
-    this.detach()
+    this.detach(false)
     const state = this.states.get(tab.id) ?? this.makeState(tab)
+    this.states.delete(tab.id)
     view.setState(state)
     this.currentTabId = tab.id
     this.afterAttach?.()
@@ -35,23 +36,35 @@ class EditorBridge {
     }
   }
 
-  /** Save the current tab's state and blank the editor. */
-  detach(): void {
+  /** A pristine reading tab only needs a CodeMirror document on the first edit or bookmark. */
+  ensureReadingState(tabId: string): void {
+    if (this.currentTabId === tabId) return
+    const tab = activeTab()
+    if (tab?.id === tabId && tab.kind === 'markdown' && !tab.large && tab.loading === undefined) this.attach(tab)
+  }
+
+  /** Save the current tab's state. Release the view's references unless replacing it immediately. */
+  detach(clear = true): void {
     const view = this.view
     if (!view || !this.currentTabId) return
     this.states.set(this.currentTabId, view.state)
     this.scrollTops.set(this.currentTabId, view.scrollDOM.scrollTop)
     this.currentTabId = null
+    if (clear) view.setState(EditorState.create())
   }
 
   drop(tabId: string): void {
     this.states.delete(tabId)
     this.scrollTops.delete(tabId)
-    if (this.currentTabId === tabId) this.currentTabId = null
+    if (this.currentTabId === tabId) {
+      this.currentTabId = null
+      this.view?.setState(EditorState.create())
+    }
   }
 
   /** Replace a tab's document (e.g. after an external change or a preview checkbox toggle). */
   setContent(tabId: string, content: string, userEvent = 'external'): void {
+    this.ensureReadingState(tabId)
     const view = this.view
     if (view && this.currentTabId === tabId) {
       const current = view.state.doc.toString()

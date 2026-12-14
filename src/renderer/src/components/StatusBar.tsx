@@ -4,6 +4,7 @@ import { COMMON_TYPES, PLAIN_TEXT, documentType, tabLanguage } from '@/editor/la
 import { formatSize } from '@/lib/fileTypes'
 import { t as translate, useT } from '@/lib/i18n'
 import { relative } from '@/lib/path'
+import { countWords } from '@/lib/wordCount'
 import { activeTab, activeViewMode, isDirty, isEditable, isNewDocument, setState, useStore, type Tab } from '@/store'
 import { ENCODING_LABELS } from '@shared/constants'
 import type { LineEnding, TextEncoding } from '@shared/types'
@@ -60,14 +61,6 @@ function eolMenu(e: React.MouseEvent, tab: Tab): void {
       onClick: () => setLineEnding(tab.id, eol)
     }))
   )
-}
-
-const CJK = /[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]/g
-
-export function countWords(text: string): { words: number; chars: number } {
-  const cjk = text.match(CJK)?.length ?? 0
-  const latin = text.replace(CJK, ' ').match(/[A-Za-z0-9À-ɏ]+(?:['’-][A-Za-z0-9À-ɏ]+)*/g)?.length ?? 0
-  return { words: cjk + latin, chars: text.replace(/\s/g, '').length }
 }
 
 function UpdateIndicator() {

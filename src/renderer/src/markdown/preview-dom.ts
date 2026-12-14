@@ -78,7 +78,9 @@ export interface DecorateOptions {
   sourceLabels?: { title: string; exit: string }
 }
 
-function decorate(frag: DocumentFragment, opts: DecorateOptions): void {
+type DiagramSources = Map<string, { kind: DiagramKind; code: string }>
+
+function decorate(frag: DocumentFragment, opts: DecorateOptions): DiagramSources {
   const baseDir = opts.filePath ? dirname(opts.filePath) : opts.root
 
   for (const el of frag.querySelectorAll<HTMLElement>('img[src], video[src], audio[src], source[src], video[poster]')) {
@@ -141,28 +143,32 @@ function decorate(frag: DocumentFragment, opts: DecorateOptions): void {
     el.after(view)
   }
 
+  const pending: DiagramSources = new Map()
   for (const el of frag.querySelectorAll<HTMLElement>('.mf-diagram')) {
     const kind = el.getAttribute('data-kind') as DiagramKind
     const code = el.querySelector('.mf-diagram-source')?.textContent ?? ''
     const key = diagramKey(kind, code, opts.diagram)
     el.setAttribute('data-key', key)
-    pendingSources.set(key, { kind, code })
     const cached = getCachedDiagram(key)
     if (cached !== undefined) {
       el.innerHTML = cached
       el.setAttribute('data-state', 'done')
     } else {
+      pending.set(key, { kind, code })
       el.setAttribute('data-state', 'pending')
     }
   }
+  return pending
 }
 
-const pendingSources = new Map<string, { kind: DiagramKind; code: string }>()
-
-/** Patch `container` so it shows `html`, reusing DOM nodes that did not change. */
-export function patchPreview(container: HTMLElement, html: string, opts: DecorateOptions): void {
+/** Patch synchronously, then resolve when this render's diagrams have finished. */
+export function patchPreview(container: HTMLElement, html: string, opts: DecorateOptions): Promise<boolean> {
   const frag = sanitizeToFragment(html)
-  decorate(frag, opts)
+  const pending = decorate(frag, opts)
+  if (!container.hasChildNodes()) {
+    container.appendChild(frag)
+    return renderPendingDiagrams(container, opts.diagram, pending)
+  }
   const next = container.cloneNode(false) as HTMLElement
   next.appendChild(frag)
   morphdom(container, next, {
@@ -192,17 +198,14 @@ export function patchPreview(container: HTMLElement, html: string, opts: Decorat
       return true
     }
   })
+  return renderPendingDiagrams(container, opts.diagram, pending)
 }
 
 /** Render diagrams that are still pending inside `container`. Resolves when all are done. */
-export async function renderPendingDiagrams(container: HTMLElement, ctx: DiagramContext): Promise<boolean> {
-  const pending = [...container.querySelectorAll<HTMLElement>('.mf-diagram[data-state="pending"]')]
-  if (!pending.length) return false
-  const keys = [...new Set(pending.map((el) => el.getAttribute('data-key') ?? ''))]
+async function renderPendingDiagrams(container: HTMLElement, ctx: DiagramContext, pending: DiagramSources): Promise<boolean> {
+  if (!pending.size) return false
   await Promise.all(
-    keys.map(async (key) => {
-      const src = pendingSources.get(key)
-      if (!src) return
+    Array.from(pending, async ([key, src]) => {
       const html = await renderDiagram(src.kind, src.code, ctx, key)
       for (const el of container.querySelectorAll<HTMLElement>(`.mf-diagram[data-key="${key}"]`)) {
         el.innerHTML = html
@@ -211,6 +214,5 @@ export async function renderPendingDiagrams(container: HTMLElement, ctx: Diagram
       }
     })
   )
-  if (pendingSources.size > 500) pendingSources.clear()
   return true
 }

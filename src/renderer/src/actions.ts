@@ -1361,6 +1361,7 @@ async function navigateTo(loc: NavLocation): Promise<boolean> {
 function runBookmark(cmd: 'bookmark-toggle' | 'bookmark-next' | 'bookmark-prev' | 'bookmark-clear'): void {
   const s = getState()
   const tab = activeTab(s)
+  if (tab && activeViewMode(s) === 'preview') editorBridge.ensureReadingState(tab.id)
   const view = editorBridge.view
   if (!tab || !isEditable(tab) || !view || editorBridge.currentTabId !== tab.id) return
   const reading = activeViewMode(s) === 'preview'

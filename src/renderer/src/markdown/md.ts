@@ -11,10 +11,9 @@
  */
 import MarkdownItCtor, { type MarkdownIt, type StateCore, type StateInline, type Token } from 'markdown-it'
 import { highlightCode } from './highlight.ts'
-import { ensureKatex, katexOrNull } from './katexLazy.ts'
+import { mathOrNull } from './katexLazy.ts'
 
 import { load as loadYaml } from 'js-yaml'
-import markdownItKatexModule from '@vscode/markdown-it-katex'
 import { full as emoji } from 'markdown-it-emoji'
 import footnote from 'markdown-it-footnote'
 import sub from 'markdown-it-sub'
@@ -33,7 +32,6 @@ import frontMatterModule from 'markdown-it-front-matter'
 function interop<T>(mod: T): T {
   return ((mod as { default?: T })?.default ?? mod) as T
 }
-const markdownItKatex = interop(markdownItKatexModule)
 const attrs = interop(attrsModule)
 const frontMatter = interop(frontMatterModule)
 
@@ -117,9 +115,8 @@ export function slugify(s: string): string {
 const KATEX_OPTIONS = { throwOnError: false, strict: 'ignore' as const, output: 'htmlAndMathml' as const }
 
 function renderMath(src: string, displayMode: boolean): string {
-  const katex = katexOrNull()
+  const katex = mathOrNull()?.katex
   if (!katex) {
-    void ensureKatex()
     return `<span class="mf-math-pending">${escapeHtml(src)}</span>`
   }
   try {
@@ -383,7 +380,7 @@ export function validateLink(url: string): boolean {
   return BAD_PROTO_RE.test(str) ? IMAGE_DATA_RE.test(str) : true
 }
 
-function createMarkdown(locale: MdLocale): MarkdownIt {
+function createMarkdown(locale: MdLocale, withAttrs: boolean): MarkdownIt {
   const labels = LABELS[locale]
   const md = new MarkdownItCtor({ html: true, linkify: true, typographer: false, breaks: false })
   md.validateLink = validateLink
@@ -391,8 +388,8 @@ function createMarkdown(locale: MdLocale): MarkdownIt {
   md.use(frontMatter, () => undefined)
   md.renderer.rules.front_matter = (tokens, idx) => renderFrontMatter(String(tokens[idx].meta ?? ''), labels.frontMatter)
 
-  const katexLib = katexOrNull()
-  if (katexLib) md.use(markdownItKatex, { ...KATEX_OPTIONS, katex: katexLib, enableFencedBlocks: false })
+  const math = mathOrNull()
+  if (math) md.use(math.plugin, { ...KATEX_OPTIONS, katex: math.katex, enableFencedBlocks: false })
   md.renderer.rules.math_block = (tokens, idx) => {
     const t = tokens[idx]
     const line = blockAttrs(t)
@@ -434,10 +431,12 @@ function createMarkdown(locale: MdLocale): MarkdownIt {
 
   md.use(wikilinks)
   md.use(taskLists)
-  md.use(attrs, {
-    allowedAttributes: ['id', 'class', 'style', 'width', 'height', 'align', 'title', 'target', 'rel', 'start', /^data-/]
-  })
-  md.use(attrsGuard)
+  if (withAttrs) {
+    md.use(attrs, {
+      allowedAttributes: ['id', 'class', 'style', 'width', 'height', 'align', 'title', 'target', 'rel', 'start', /^data-/]
+    })
+    md.use(attrsGuard)
+  }
   md.use(anchor, {
     slugify,
     uniqueSlugStartIndex: 1,
@@ -491,27 +490,34 @@ function createMarkdown(locale: MdLocale): MarkdownIt {
   return md
 }
 
-const instances = new Map<MdLocale, MarkdownIt>()
+const instances = new Map<string, MarkdownIt>()
+let hasMath = false
 
-
-void ensureKatex().then(() => instances.clear())
-
-export function getMarkdown(locale: MdLocale): MarkdownIt {
-  let md = instances.get(locale)
+export function getMarkdown(locale: MdLocale, withAttrs = true): MarkdownIt {
+  if (!hasMath && mathOrNull()) {
+    instances.clear()
+    hasMath = true
+  }
+  const key = withAttrs ? locale : locale + '-plain'
+  let md = instances.get(key)
   if (!md) {
-    md = createMarkdown(locale)
-    instances.set(locale, md)
+    md = createMarkdown(locale, withAttrs)
+    instances.set(key, md)
   }
   return md
 }
 
 export function renderMarkdown(src: string, locale: MdLocale = 'zh-CN'): MarkdownResult {
-  const md = getMarkdown(locale)
+  // The attributes plugin visits every token. Keep it for tables, possible character
+  // references and the guard's sentinel characters as well as literal attribute lists.
+  const md = getMarkdown(locale, /[{&|\uE000\uE001]/.test(src))
   const env: Env = {}
   const tokens = md.parse(src, env)
   const html = md.renderer.render(tokens, md.options, env)
-  const blocks = [
-    ...new Set(tokens.filter((t) => t.level === 0 && t.block && t.nesting !== -1 && t.map).map((t) => t.map![0]))
-  ].sort((a, b) => a - b)
+  const starts = new Set<number>()
+  for (const t of tokens) {
+    if (t.level === 0 && t.block && t.nesting !== -1 && t.map) starts.add(t.map[0])
+  }
+  const blocks = [...starts].sort((a, b) => a - b)
   return { html, headings: env.headings ?? collectHeadings(tokens), blocks }
 }

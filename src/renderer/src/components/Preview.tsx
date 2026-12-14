@@ -16,7 +16,8 @@ import {
   setPreviewElements
 } from '@/lib/scrollSync'
 import { renderMarkdown } from '@/markdown/md'
-import { patchPreview, renderPendingDiagrams, type SourceBlock } from '@/markdown/preview-dom'
+import { ensureKatex, mathOrNull, needsMath } from '@/markdown/katexLazy'
+import { patchPreview, type SourceBlock } from '@/markdown/preview-dom'
 import type { DiagramContext } from '@/markdown/diagrams'
 import { activeTab, activeViewMode, getState, resolvedTheme, setState, toast, useStore } from '@/store'
 import { BlockEditor } from './BlockEditor'
@@ -105,6 +106,7 @@ export function Preview({ visible }: { visible: boolean }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLElement>(null)
   const tab = useStore((s) => activeTab(s))
+  const tabCount = useStore((s) => s.tabs.length)
   const locale = useStore((s) => s.locale)
   const theme = useStore((s) => resolvedTheme(s))
   const root = useStore((s) => s.root)
@@ -119,7 +121,7 @@ export function Preview({ visible }: { visible: boolean }) {
   const [hover, setHover] = useState<HoverState | null>(null)
   const editingRef = useRef<EditState | null>(null)
   const editorText = useRef<() => string>(() => '')
-  const rendered = useRef<{ tabId: string; key: string } | null>(null)
+  const rendered = useRef<{ tabId: string; key: string; content: string } | null>(null)
   const idle = useRef<{ promise: Promise<void>; resolve: () => void } | null>(null)
   const handledReveal = useRef(0)
   const headingEls = useRef<HTMLElement[]>([])
@@ -162,6 +164,21 @@ export function Preview({ visible }: { visible: boolean }) {
   /* Rendering                                                         */
   /* ---------------------------------------------------------------- */
 
+  // A hidden pane stays mounted for scrolling and export. Never keep a closed document in it.
+  useEffect(() => {
+    const open = new Set(getState().tabs.map((t) => t.id))
+    for (const id of scrollPositions.keys()) if (!open.has(id)) scrollPositions.delete(id)
+    for (const id of sourceToggles.keys()) if (!open.has(id)) sourceToggles.delete(id)
+    if (!rendered.current || open.has(rendered.current.tabId)) return
+    rendered.current = null
+    bodyRef.current?.replaceChildren()
+    headingEls.current = []
+    blocksRef.current = []
+    setHover(null)
+    invalidateAnchors()
+    setState({ headings: [], activeHeading: null })
+  }, [tabId, tabCount])
+
   // Render (debounced while typing, immediate on tab switch). Paused while a block is edited.
   useEffect(() => {
     if (!visible || !tabId || !bodyRef.current || editing) return
@@ -169,7 +186,7 @@ export function Preview({ visible }: { visible: boolean }) {
     const key = `${content.length}|${theme}|${locale}|${plantumlEnabled}|${plantumlServer}|${filePath}|${root}|${sourceSeq}`
     const prev = rendered.current
     const switching = !prev || prev.tabId !== tabId
-    if (!switching && prev.key === key + '|' + content) return
+    if (!switching && prev.key === key && prev.content === content) return
     if (!idle.current) {
       let resolve!: () => void
       const promise = new Promise<void>((r) => (resolve = r))
@@ -178,7 +195,12 @@ export function Preview({ visible }: { visible: boolean }) {
     const pending = idle.current
     const delay = switching || renderNow.current ? 0 : content.length > 300_000 ? 350 : 110
     renderNow.current = false
-    const timer = window.setTimeout(() => {
+    const timer = window.setTimeout(async () => {
+      if (!mathOrNull() && needsMath(content)) {
+        await ensureKatex().catch((err) => console.warn('[math]', err))
+        // The user may have edited, closed or switched tabs during the first import.
+        if (idle.current !== pending) return
+      }
       const body = bodyRef.current!
       const scroller = scrollRef.current!
       if (switching && prev) scrollPositions.set(prev.tabId, scroller.scrollTop)
@@ -190,21 +212,24 @@ export function Preview({ visible }: { visible: boolean }) {
         messages: { error: t('preview.diagramError'), plantumlDisabled: t('preview.plantumlDisabled') }
       }
       let headings: ReturnType<typeof renderMarkdown>['headings'] = []
+      let diagrams: Promise<boolean>
       try {
         const result = renderMarkdown(content, locale)
         headings = result.headings
         blocksRef.current = result.blocks
-        const lines = content.split('\n')
         const sourceBlocks: SourceBlock[] = []
-        for (const start of toggles ?? []) {
-          if (!result.blocks.includes(start)) {
-            toggles?.delete(start)
-            continue
+        if (toggles?.size) {
+          const lines = content.split('\n')
+          for (const start of toggles) {
+            if (!result.blocks.includes(start)) {
+              toggles.delete(start)
+              continue
+            }
+            const r = blockRange(result.blocks, start, lines)
+            sourceBlocks.push({ start, source: lines.slice(r.start, r.end).join('\n') })
           }
-          const r = blockRange(result.blocks, start, lines)
-          sourceBlocks.push({ start, source: lines.slice(r.start, r.end).join('\n') })
         }
-        patchPreview(body, result.html, {
+        diagrams = patchPreview(body, result.html, {
           filePath,
           root,
           copyLabel: t('preview.copy'),
@@ -214,8 +239,9 @@ export function Preview({ visible }: { visible: boolean }) {
         })
       } catch (err) {
         body.textContent = String(err)
+        diagrams = Promise.resolve(false)
       }
-      rendered.current = { tabId, key: key + '|' + content }
+      rendered.current = { tabId, key, content }
       headingEls.current = [...body.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]')]
       setState({ headings })
       setHover(null)
@@ -223,8 +249,8 @@ export function Preview({ visible }: { visible: boolean }) {
       if (switching) scroller.scrollTop = scrollPositions.get(tabId) ?? 0
       setRenderSeq((n) => n + 1)
       window.dispatchEvent(new Event('mf-preview-rendered'))
-      void renderPendingDiagrams(body, ctx).then((changed) => {
-        if (changed) {
+      void diagrams.then((changed) => {
+        if (changed && idle.current === pending) {
           invalidateAnchors()
           window.dispatchEvent(new Event('mf-preview-rendered'))
         }
@@ -272,8 +298,8 @@ export function Preview({ visible }: { visible: boolean }) {
   /* ---------------------------------------------------------------- */
 
   const applySource = (id: string, next: string) => {
-    if (editorBridge.currentTabId === id) editorBridge.setContent(id, next, 'input.blockedit')
-    else updateContent(id, next)
+    editorBridge.setContent(id, next, 'input.blockedit')
+    if (editorBridge.currentTabId !== id) updateContent(id, next)
   }
 
   const finishEdit = useCallback(
@@ -281,6 +307,7 @@ export function Preview({ visible }: { visible: boolean }) {
       const ed = editingRef.current
       if (!ed) return
       editingRef.current = null
+      editorText.current = () => ''
       ed.host.remove()
       ed.hidden.forEach((el) => el.style.removeProperty('display'))
       setEditing(null)

@@ -3,6 +3,7 @@
  * so results can be cached and diffed by morphdom without flicker.
  */
 import DOMPurify from 'dompurify'
+import { DiagramCache } from './diagramCache'
 import { hashString } from '@/lib/hash'
 import { load as loadYaml } from 'js-yaml'
 
@@ -107,10 +108,12 @@ async function renderECharts(code: string, ctx: DiagramContext): Promise<string>
       width,
       height
     })
-    chart.setOption({ backgroundColor: 'transparent', animation: false, ...option })
-    const svg = chart.renderToSVGString()
-    chart.dispose()
-    return `<div class="mf-diagram-svg mf-echarts">${sanitizeSvg(svg)}</div>`
+    try {
+      chart.setOption({ backgroundColor: 'transparent', animation: false, ...option })
+      return `<div class="mf-diagram-svg mf-echarts">${sanitizeSvg(chart.renderToSVGString())}</div>`
+    } finally {
+      chart.dispose()
+    }
   } catch (err) {
     return errorBox(`ECharts · ${ctx.messages.error}`, err)
   }
@@ -165,9 +168,7 @@ async function renderPlantUML(code: string, ctx: DiagramContext): Promise<string
 
 /* ---------------- public API ---------------- */
 
-const cache = new Map<string, string>()
-const MAX_CACHE = 300
-
+const cache = new DiagramCache()
 
 export function diagramKey(kind: DiagramKind, code: string, ctx: DiagramContext): string {
   const extra = kind === 'plantuml' ? `${ctx.plantumlEnabled}|${ctx.plantumlServer}` : kind === 'echarts' ? String(Math.round(ctx.width / 80)) : ''
@@ -194,11 +195,9 @@ export function renderDiagram(kind: DiagramKind, code: string, ctx: DiagramConte
           ? renderECharts
           : renderPlantUML
   p = run(code, ctx).then((html) => {
-    inflight.delete(key)
-    if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value!)
     cache.set(key, html)
     return html
-  })
+  }).finally(() => inflight.delete(key))
   inflight.set(key, p)
   return p
 }

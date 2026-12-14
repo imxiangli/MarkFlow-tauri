@@ -148,11 +148,20 @@ const listeners = EditorView.updateListener.of((update) => {
   }
 })
 
+function languageForTab(tab: Tab, content: string) {
+  return tabLanguageExtension(tab, content, (ext) => {
+    // A lazy parser may arrive after a rename, syntax change, or tab close.
+    const current = getState().tabs.find((t) => t.id === tab.id)
+    if (current && current.name === tab.name && current.kind === tab.kind && current.language === tab.language)
+      editorBridge.setLanguage(tab.id, ext)
+  })
+}
+
 function makeState(tab: Tab): EditorState {
   // A large file's text was streamed straight into a document (see lib/largeFile.ts).
   const doc = tab.large ? (largeDocs.get(tab.id) ?? '') : tab.content
   largeDocs.delete(tab.id)
-  const language = tabLanguageExtension(tab, tab.large ? '' : tab.content, (ext) => editorBridge.setLanguage(tab.id, ext))
+  const language = languageForTab(tab, tab.large ? '' : tab.content)
   return createEditorState(doc, language, getState().settings, { extensions: [listeners, pasteHandler, editorEvents, editorContextMenu] }, { large: tab.large })
 }
 
@@ -222,8 +231,9 @@ export function EditorPane({ visible }: { visible: boolean }) {
       setState({ cursor: { line: line.number, col: sel.head - line.from + 1, selected: Math.abs(sel.to - sel.from) } })
     }
     return () => {
-      editorBridge.detach()
+      editorBridge.detach(false)
       editorBridge.view = null
+      editorBridge.afterAttach = null
       view.destroy()
     }
   }, [])
@@ -231,9 +241,11 @@ export function EditorPane({ visible }: { visible: boolean }) {
   useEffect(() => {
     const tab = activeTab()
     // A large file still streaming in has no document yet.
-    if (isEditable(tab) && tab!.loading === undefined) editorBridge.attach(tab!)
-    else editorBridge.detach()
-  }, [tabId, tabKind, tabLoading])
+    // Reattach existing states even in reading mode for undo, selections and bookmarks.
+    if (tab && isEditable(tab) && tab.loading === undefined && (visible || tab.large || editorBridge.getDoc(tab.id))) {
+      editorBridge.attach(tab)
+    } else editorBridge.detach()
+  }, [tabId, tabKind, tabLoading, visible])
 
   // Re-pick the syntax after "Save As" renames the file, a kind change or a manual choice.
   const languageKey = useRef('')
@@ -246,8 +258,8 @@ export function EditorPane({ visible }: { visible: boolean }) {
     if (!previous.startsWith(`${tab.id}|`) || previous === languageKey.current) return
     // Only the first line matters for detection (shebang); don't serialise a large document.
     const content = editorBridge.getDoc(tab.id)?.line(1).text ?? tab.content
-    editorBridge.setLanguage(tab.id, tabLanguageExtension(tab, content, (ext) => editorBridge.setLanguage(tab.id, ext)))
-  }, [tabId, tabKind, tabName, tabLanguage])
+    editorBridge.setLanguage(tab.id, languageForTab(tab, content))
+  }, [tabId, tabKind, tabName, tabLanguage, visible])
 
   useEffect(() => {
     editorBridge.view?.dispatch({ effects: settingsEffects(settings, activeTab()?.large) })

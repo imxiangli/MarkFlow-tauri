@@ -1,16 +1,82 @@
 // Unit tests for the Markdown pipeline (pure, runs in Node):  npm run test:md
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderMarkdown, slugify, validateLink } from '../src/renderer/src/markdown/md.ts'
-import { ensureKatex } from '../src/renderer/src/markdown/katexLazy.ts'
+import { getMarkdown, renderMarkdown, slugify, validateLink } from '../src/renderer/src/markdown/md.ts'
+import { ensureKatex, mathOrNull, needsMath } from '../src/renderer/src/markdown/katexLazy.ts'
+import { DiagramCache } from '../src/renderer/src/markdown/diagramCache.ts'
+import { countWords } from '../src/renderer/src/lib/wordCount.ts'
 import { extractHeadings } from '../src/shared/headings.ts'
-
-await ensureKatex()
-
 import { toggleTaskInSource } from '../src/renderer/src/editor/commands.ts'
 import { appendBlock, blockRange, replaceLines } from '../src/renderer/src/lib/blocks.ts'
 
 const html = (src: string) => renderMarkdown(src, 'zh-CN').html
+
+await test('math loads once on demand and refreshes both cached Markdown parsers', async () => {
+  for (const source of ['# Ordinary text', '~~~js\nlet x = 1\n~~~']) {
+    assert.equal(needsMath(source), false)
+    renderMarkdown(source)
+  }
+  renderMarkdown('## Heading {#explicit}')
+  renderMarkdown('# English', 'en')
+  assert.equal(mathOrNull(), null)
+
+  const formulas = [
+    '$x$', '$$x$$', '~~~TeX\nx\n~~~', '```` math\nx\n````',
+    '> ```latex\n> x\n> ```', '```katex\nx\n```', '~~~m&#97;th\nx\n~~~'
+  ]
+  for (const src of formulas) assert.equal(needsMath(src), true, src)
+  const first = ensureKatex()
+  assert.equal(ensureKatex(), first)
+  await first
+  for (const src of formulas) assert.match(html(src), /class="katex"/, src)
+  assert.match(html('## Heading {#explicit}\n\n$x$'), /class="katex"/)
+  assert.match(renderMarkdown('$x$', 'en').html, /class="katex"/)
+})
+
+test('plain Markdown matches the full attributes pipeline across syntax and locale changes', () => {
+  for (const locale of ['en', 'zh-CN'] as const) {
+    const full = getMarkdown(locale)
+    for (const src of [
+      '# One\n\n## One\n\n[TOC]\n\n- **a** and `code`\n- [x] task',
+      '::: tip Read me\n> [!NOTE]\n> Body :smile:\n:::\n',
+      'A[^a] and [[Page]]\n\n[^a]: footnote\n\n~~~js\nconst a = 1\n~~~',
+      '# Custom {#custom}\n\n![image](a.png){width=200}',
+      '# Title &#123;#name&#125;\n\n1. thing\n2. two',
+      '| First | Second |\n|---|---|\n| foo | bar |',
+      'A \uE000word\uE001'
+    ]) {
+      assert.equal(renderMarkdown(src, locale).html, full.render(src), src)
+    }
+  }
+})
+
+test('diagram cache evicts by byte budget and recency, and accounts for replacements', () => {
+  const cache = new DiagramCache(10, 2)
+  cache.set('a', 'aa')
+  cache.set('b', 'bb')
+  assert.equal(cache.get('a'), 'aa')
+  cache.set('c', 'c')
+  assert.equal(cache.get('b'), undefined)
+  cache.set('c', '😀😀')
+  assert.equal(cache.get('a'), undefined)
+  cache.set('c', 'c')
+  cache.set('d', 'dddd')
+  cache.set('oversize', '123456')
+  assert.equal(cache.get('oversize'), undefined)
+  assert.equal(cache.get('c'), 'c')
+  assert.equal(cache.get('d'), 'dddd')
+})
+
+test('status bar counts CJK, hyphenated words, whitespace and UTF-16 as before', () => {
+  for (const text of ['', 'Hello世界! 你好', 'x中文y', '42\tWi-Fi abc’s café\r\n', '日あ 가\u3000😃', 'a-b--c'.repeat(1000)]) {
+    const cjk = /[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]/g
+    const latin = /[A-Za-z0-9À-ɏ]+(?:['’-][A-Za-z0-9À-ɏ]+)*/g
+    assert.deepEqual(countWords(text), {
+      words: (text.match(cjk)?.length ?? 0) + (text.replace(cjk, ' ').match(latin)?.length ?? 0),
+      chars: text.replace(/\s/g, '').length
+    })
+  }
+})
 
 test('CommonMark basics and source line attributes', () => {
   const out = html('# Title\n\nPara *em* **strong**\n\n> quote\n\n1. one\n2. two\n')

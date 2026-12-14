@@ -27,20 +27,8 @@ export default defineConfig({
       output: {
         entryFileNames: 'assets/[name].js',
         chunkFileNames: 'assets/[name].js',
-        assetFileNames: 'assets/[name].[ext]',
-        manualChunks(id) {
-          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom') || id.includes('zustand'))
-            return 'vendor-react'
-          if (id.includes('@codemirror') || id.includes('@lezer')) return 'vendor-editor'
-          if (
-            id.includes('markdown-it') ||
-            id.includes('dompurify') ||
-            id.includes('morphdom') ||
-            id.includes('js-yaml')
-          )
-            return 'vendor-markdown'
-          if (id.includes('lucide-react')) return 'vendor-icons'
-        }
+        // Keep dynamic imports separate, especially the language-data loaders and KaTeX.
+        assetFileNames: 'assets/[name].[ext]'
       }
     }
   }
