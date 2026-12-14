@@ -1,7 +1,10 @@
+mod routing;
+
 use crate::app_state::{emit_to, tree_paths_from, AppState, SharedState, WindowCtx};
-use crate::scanner::{is_ignored_name, is_markdown_file, scan_folder, ScanOptions};
+use crate::scanner::{is_markdown_file, scan_folder, ScanOptions, TreeNode};
 use crate::watcher::{watch_tree, TreeChange};
-use std::collections::HashSet;
+use parking_lot::RwLock;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 /// Traffic lights follow the window appearance. A light UI on a dark system
@@ -23,10 +26,63 @@ pub async fn create_window(
     paths: Vec<String>,
     restore_session: bool,
 ) -> Result<(), String> {
-    let label = format!("win-{}", uuid::Uuid::new_v4());
+    let workspace_key = paths
+        .iter()
+        .find(|p| std::path::Path::new(p).is_dir())
+        .map(|p| AppState::norm_path(p).into());
+    let label = routing::reserve_window(
+        &mut state.windows.lock(),
+        WindowCtx {
+            workspace_key,
+            pending_paths: paths,
+            restore_session,
+            ..Default::default()
+        },
+    );
+    build_window(app, state, &label)
+}
+
+// Dock and second-instance requests can arrive before a reserved window is visible.
+pub fn reopen(app: &AppHandle) {
+    let Some(state) = app.try_state::<SharedState>() else { return };
+    let label = {
+        let mut windows = state.windows.lock();
+        if !windows.is_empty() {
+            return;
+        }
+        routing::reserve_window(&mut windows, WindowCtx::default())
+    };
+    build_reserved_window(app, &state, label);
+}
+
+fn build_reserved_window(app: &AppHandle, state: &SharedState, label: String) {
+    let app = app.clone();
+    let state = state.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = build_window(&app, &state, &label) {
+            eprintln!("Failed to open window: {err}");
+        }
+    });
+}
+
+pub fn dispatch_menu_command(app: &AppHandle, state: &SharedState, command: &str) {
+    let focused = state.last_focused.lock().clone();
+    let action = routing::route_menu_command(&mut state.windows.lock(), focused.as_deref(), command);
+    match action {
+        Some(routing::MenuAction::Create(label)) => build_reserved_window(app, state, label),
+        Some(routing::MenuAction::Send(label)) => emit_menu_command(app, &label, command),
+        None => {}
+    }
+}
+
+pub fn emit_menu_command(app: &AppHandle, label: &str, command: &str) {
+    let _ = app.emit_to(label, "mf:menu-command", (command, ()));
+}
+
+fn build_window(app: &AppHandle, state: &SharedState, label: &str) -> Result<(), String> {
     let settings = state.store.settings();
     let ws = state.store.window_state();
-    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("MarkFlow")
         .inner_size(ws.width, ws.height)
         .min_inner_size(640.0, 420.0)
@@ -40,27 +96,10 @@ pub async fn create_window(
             .hidden_title(true);
     }
 
-    let win = builder.build().map_err(|e| e.to_string())?;
-    state.windows.lock().insert(
-        label.clone(),
-        WindowCtx {
-            label: label.clone(),
-            root: None,
-            scan_options: ScanOptions {
-                show_all_files: settings.show_all_files,
-                show_hidden_files: settings.show_hidden_files,
-            },
-            tree_paths: HashSet::new(),
-            watched_files: HashSet::new(),
-            ready: false,
-            pending_paths: paths,
-            restore_session,
-            allow_close: false,
-            watcher: None,
-            extra_watcher: None,
-        },
-    );
-
+    let win = builder.build().map_err(|err| {
+        state.windows.lock().remove(label);
+        err.to_string()
+    })?;
     show_window(&win, state, &settings.theme);
     Ok(())
 }
@@ -84,7 +123,9 @@ pub fn show_window(win: &WebviewWindow, state: &SharedState, theme: &str) {
             }
         }
         WindowEvent::Destroyed => {
-            state.windows.lock().remove(&label);
+            // Release this window's file sessions and watchers outside the map lock.
+            let closed = state.windows.lock().remove(&label);
+            drop(closed);
             let mut focused = state.last_focused.lock();
             if focused.as_deref() == Some(&label) {
                 *focused = None;
@@ -126,46 +167,45 @@ fn close_next_window(app: &AppHandle, state: &SharedState) {
             return;
         }
     }
+    crate::updater_ext::cancel_install();
     *state.quitting.lock() = false;
 }
 
-pub async fn open_paths(app: &AppHandle, state: &SharedState, paths: Vec<String>) -> Result<(), String> {
-    let mut files = Vec::new();
-    let mut folders = Vec::new();
-    for p in paths {
-        if let Ok(m) = std::fs::metadata(&p) {
-            if m.is_dir() {
-                folders.push(p);
-            } else if m.is_file() {
-                files.push(p);
-            }
+pub fn open_paths(
+    app: &AppHandle,
+    state: &SharedState,
+    paths: Vec<String>,
+    source: Option<&str>,
+) -> Result<(), String> {
+    let request = routing::OpenRequest::from_paths(paths);
+    // A stale item on the welcome page still needs an error in the calling window.
+    let mut result = if source.is_some() && !request.unavailable.is_empty() {
+        Err(request.unavailable.join("\n"))
+    } else {
+        Ok(())
+    };
+    let preferred = source
+        .map(str::to_owned)
+        .unwrap_or_else(|| get_target_label(state));
+    let plan = request.route(&mut state.windows.lock(), &preferred);
+    // Building, emitting and focusing can call back into window state. Never
+    // hold the window lock across these operations.
+    for label in plan.create {
+        if let Err(err) = build_window(app, state, &label) {
+            result = Err(err);
         }
     }
-    for folder in folders {
-        let existing_label = {
-            let guard = state.windows.lock();
-            guard
-                .values()
-                .find(|c| {
-                    c.root
-                        .as_ref()
-                        .map(|r| AppState::norm_path(r) == AppState::norm_path(&folder))
-                        .unwrap_or(false)
-                })
-                .map(|c| c.label.clone())
-        };
-        if let Some(label) = existing_label {
-            if let Some(w) = app.get_webview_window(&label) {
-                let _ = w.set_focus();
-            }
-            continue;
+    for (label, paths) in plan.send {
+        emit_to(app, &label, "mf:open-paths", paths);
+    }
+    if let Some(win) = plan.focus.and_then(|label| app.get_webview_window(&label)) {
+        if win.is_minimized().unwrap_or(false) {
+            let _ = win.unminimize();
         }
-        deliver_paths(app, state, &get_target_label(state), vec![folder]).await?;
+        let _ = win.show();
+        let _ = win.set_focus();
     }
-    if !files.is_empty() {
-        deliver_paths(app, state, &get_target_label(state), files).await?;
-    }
-    Ok(())
+    result
 }
 
 fn get_target_label(state: &SharedState) -> String {
@@ -175,42 +215,14 @@ fn get_target_label(state: &SharedState) -> String {
     state.windows.lock().keys().next().cloned().unwrap_or_else(|| "main".into())
 }
 
-async fn deliver_paths(app: &AppHandle, state: &SharedState, label: &str, paths: Vec<String>) -> Result<(), String> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let ready = state.with_window(label, |ctx| {
-        if ctx.ready {
-            true
-        } else {
-            ctx.pending_paths.extend(paths.clone());
-            false
-        }
-    })?;
-    if ready {
-        emit_to(app, label, "mf:open-paths", paths);
-    }
-    if let Some(w) = app.get_webview_window(label) {
-        let _ = w.set_focus();
-    }
-    Ok(())
-}
-
 pub fn on_tree_change(app: &AppHandle, state: &SharedState, label: &str, change: TreeChange) {
     let norm = AppState::norm_path(&change.path);
-    let (in_tree, options, watched) = {
+    let (in_tree, options) = {
         let guard = state.windows.lock();
         let Some(ctx) = guard.get(label) else { return };
-        (
-            ctx.tree_paths.contains(&norm),
-            ctx.scan_options.clone(),
-            ctx.watched_files.iter().any(|p| AppState::norm_path(p) == norm),
-        )
+        let options = ctx.scan_options.read().clone();
+        (ctx.tree_paths.contains(&norm), options)
     };
-    if watched {
-        let kind = if change.exists { "change" } else { "unlink" };
-        let _ = emit_to(app, label, "mf:file-changed", (&change.path, kind));
-    }
     // A save of a file already in the tree must not rescan. Cargo writing `target/`
     // otherwise schedules a full walk for every file and the window stops responding.
     let name = std::path::Path::new(&change.path)
@@ -238,6 +250,31 @@ fn refresh_slots() -> &'static std::sync::Mutex<std::collections::HashMap<String
     SLOTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+// Manual refreshes update the live filter. Filesystem events use it as-is.
+pub fn refresh_workspace_tree(
+    state: &SharedState,
+    label: &str,
+    new_options: Option<ScanOptions>,
+) -> Result<Option<TreeNode>, String> {
+    let snapshot = state.with_window(label, |ctx| {
+        if let Some(options) = new_options {
+            *ctx.scan_options.write() = options;
+        }
+        ctx.root.clone().map(|root| (root, ctx.scan_options.read().clone()))
+    })?;
+    let Some((root, options)) = snapshot else { return Ok(None) };
+    let tree = scan_folder(&root, &options)?;
+    let paths = tree_paths_from(&tree);
+    state.with_window(label, |ctx| {
+        // A settings change or workspace switch can finish before this scan.
+        if ctx.root.as_ref() != Some(&root) || *ctx.scan_options.read() != options {
+            return None;
+        }
+        ctx.tree_paths = paths;
+        Some(tree)
+    })
+}
+
 pub fn schedule_tree_refresh(app: &AppHandle, state: &SharedState, label: &str) {
     {
         let mut slots = refresh_slots().lock().unwrap();
@@ -258,15 +295,8 @@ pub fn schedule_tree_refresh(app: &AppHandle, state: &SharedState, label: &str) 
             if refresh_slots().lock().unwrap().get(&label).map(|s| s.gen) != Some(gen) {
                 continue;
             }
-            let root = state.windows.lock().get(&label).and_then(|c| c.root.clone());
-            let options = state.windows.lock().get(&label).map(|c| c.scan_options.clone());
-            if let (Some(root), Some(options)) = (root, options) {
-                if let Ok(tree) = scan_folder(&root, &options) {
-                    let _ = state.with_window(&label, |ctx| {
-                        ctx.tree_paths = tree_paths_from(&tree);
-                    });
-                    let _ = emit_to(&app, &label, "mf:tree-changed", tree);
-                }
+            if let Ok(Some(tree)) = refresh_workspace_tree(&state, &label, None) {
+                emit_to(&app, &label, "mf:tree-changed", tree);
             }
             let mut slots = refresh_slots().lock().unwrap();
             if let Some(slot) = slots.get_mut(&label) {
@@ -280,18 +310,22 @@ pub fn schedule_tree_refresh(app: &AppHandle, state: &SharedState, label: &str) 
     });
 }
 
-pub fn attach_workspace_watcher(app: &AppHandle, state: &SharedState, label: &str, root: &str, options: &ScanOptions) {
+pub fn attach_workspace_watcher(
+    app: &AppHandle,
+    state: &SharedState,
+    label: &str,
+    root: &str,
+    options: Arc<RwLock<ScanOptions>>,
+) {
     let app2 = app.clone();
     let state2 = state.clone();
     let label2 = label.to_string();
-    let root2 = root.to_string();
-    let opt = options.clone();
     let app3 = app.clone();
     let state3 = state.clone();
     let label3 = label.to_string();
     let watcher = watch_tree(
-        &root2,
-        move |name| is_ignored_name(name, &opt),
+        root,
+        options,
         move |change| on_tree_change(&app2, &state2, &label2, change),
         move || schedule_tree_refresh(&app3, &state3, &label3),
     );

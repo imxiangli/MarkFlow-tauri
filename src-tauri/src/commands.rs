@@ -1,5 +1,6 @@
-use crate::app_state::{broadcast, emit_to, tree_paths_from, AppState, SharedState, WindowCtx};
+use crate::app_state::{broadcast, emit_to, tree_paths_from, AppState, SharedState};
 use crate::backups::{claim_backups, delete_backups, stash_backups, write_backup, BackupEntry};
+use crate::disk::{self, Expected, Version};
 use crate::largefile;
 use crate::scanner::{
     is_binary_file, is_markdown_file, list_headings, scan_folder, search_folder, ScanOptions, SearchOptions,
@@ -13,8 +14,9 @@ use crate::textfile::{
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::ShellExt;
 
@@ -52,25 +54,20 @@ fn system_locale() -> String {
 }
 
 #[tauri::command]
-pub fn mf_get_initial_state(state: State<'_, SharedState>, window_label: Option<String>) -> Result<InitialState, String> {
-    let label = caller_label(window_label)?;
+pub fn mf_get_initial_state(state: State<'_, SharedState>, window: WebviewWindow) -> Result<InitialState, String> {
     let mut first = state.first_window_claimed.lock();
     let is_first_window = !*first;
     if is_first_window {
         *first = true;
     }
-    let (restore, open_paths) = state.with_window(&label, |ctx| {
-        let paths = std::mem::take(&mut ctx.pending_paths);
-        (ctx.restore_session, paths)
+    let (restore, open_paths) = state.with_window(window.label(), |ctx| {
+        (std::mem::take(&mut ctx.restore_session), std::mem::take(&mut ctx.pending_paths))
     })?;
     let session = if open_paths.is_empty() && restore && state.store.settings().restore_session {
         state.store.session()
     } else {
         None
     };
-    state.with_window(&label, |ctx| {
-        ctx.restore_session = false;
-    })?;
     Ok(InitialState {
         settings: state.store.settings(),
         recent: state.store.recent(),
@@ -96,15 +93,13 @@ pub fn mf_get_initial_state(state: State<'_, SharedState>, window_label: Option<
 }
 
 #[tauri::command]
-pub async fn mf_renderer_ready2(app: AppHandle, state: State<'_, SharedState>, window_label: String) -> Result<(), String> {
-    let paths = state.with_window(&window_label, |ctx| {
-        ctx.ready = true;
-        std::mem::take(&mut ctx.pending_paths)
-    })?;
+pub async fn mf_renderer_ready2(app: AppHandle, state: State<'_, SharedState>, window: WebviewWindow) -> Result<(), String> {
+    let (paths, commands) = state.with_window(window.label(), |ctx| ctx.mark_ready())?;
     if !paths.is_empty() {
-        if let Some(w) = app.get_webview_window(&window_label) {
-            let _ = w.emit("mf:open-paths", paths);
-        }
+        emit_to(&app, window.label(), "mf:open-paths", paths);
+    }
+    for command in commands {
+        crate::windows::emit_menu_command(&app, window.label(), &command);
     }
     Ok(())
 }
@@ -112,6 +107,7 @@ pub async fn mf_renderer_ready2(app: AppHandle, state: State<'_, SharedState>, w
 #[tauri::command]
 pub fn mf_close_window(app: AppHandle, state: State<'_, SharedState>, window_label: Option<String>) -> Result<(), String> {
     let label = caller_label(window_label)?;
+    state.store.flush().map_err(|e| e.to_string())?;
     state.with_window(&label, |ctx| {
         ctx.allow_close = true;
     })?;
@@ -123,6 +119,7 @@ pub fn mf_close_window(app: AppHandle, state: State<'_, SharedState>, window_lab
 
 #[tauri::command]
 pub fn mf_close_cancelled(state: State<'_, SharedState>) -> Result<(), String> {
+    crate::updater_ext::cancel_install();
     *state.quitting.lock() = false;
     Ok(())
 }
@@ -133,8 +130,13 @@ pub async fn mf_new_window(app: AppHandle, state: State<'_, SharedState>, paths:
 }
 
 #[tauri::command]
-pub async fn mf_forward_open_paths(app: AppHandle, state: State<'_, SharedState>, paths: Vec<String>) -> Result<(), String> {
-    crate::windows::open_paths(&app, &state, paths).await
+pub async fn mf_forward_open_paths(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    crate::windows::open_paths(&app, &state, paths, Some(window.label()))
 }
 
 #[tauri::command]
@@ -175,17 +177,22 @@ pub async fn mf_read_file(path: String, encoding: Option<String>) -> Result<Valu
         return Ok(json!({
             "binary": false,
             "large": true,
+            "version": Version::new(&meta, None),
             "path": path,
             "mtime": mtime_ms(&meta),
             "size": meta.len(),
         }));
     }
     let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+    if disk::stamp(&fs::metadata(&path).map_err(|e| e.to_string())?) != disk::stamp(&meta) {
+        return Err(disk::CHANGED.into());
+    }
     let decoded = decode_text(&bytes, forced);
     Ok(json!({
         "binary": false,
         "path": path,
         "content": decoded.content,
+        "version": Version::new(&meta, Some(&bytes)),
         "mtime": mtime_ms(&meta),
         "size": meta.len(),
         "encoding": decoded.encoding.label(),
@@ -201,7 +208,7 @@ fn mtime_ms(meta: &fs::Metadata) -> f64 {
         .unwrap_or(0.0)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mf_write_file(path: String, content: String, options: Option<Value>) -> Result<Value, String> {
     let enc = options
         .as_ref()
@@ -216,38 +223,51 @@ pub fn mf_write_file(path: String, content: String, options: Option<Value>) -> R
         .map(|s| if s == "crlf" { LineEnding::Crlf } else { LineEnding::Lf })
         .unwrap_or(LineEnding::Lf);
     let data = encode_text(&content, enc, eol).map_err(|e| format!("EENCODE:{}", e.0.label()))?;
-    if let Some(parent) = Path::new(&path).parent() {
-        fs::create_dir_all(parent).ok();
-    }
-    fs::write(&path, data).map_err(|e| e.to_string())?;
-    let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-    Ok(json!({ "mtime": mtime_ms(&meta) }))
+    let expected = Expected::from_options(options.as_ref().unwrap_or(&Value::Null))?;
+    let meta = disk::write(Path::new(&path), &data, expected)?;
+    Ok(json!({ "mtime": mtime_ms(&meta), "size": meta.len(), "version": Version::new(&meta, Some(&data)) }))
+}
+
+fn file_sessions(window: &WebviewWindow) -> Result<std::sync::Arc<largefile::Sessions>, String> {
+    window
+        .state::<SharedState>()
+        .with_window(window.label(), |ctx| ctx.file_sessions.clone())
 }
 
 #[tauri::command]
-pub async fn mf_large_open(path: String, encoding: Option<String>) -> Result<largefile::LargeReadStart, String> {
+pub async fn mf_large_open(
+    window: WebviewWindow,
+    path: String,
+    encoding: Option<String>,
+) -> Result<largefile::LargeReadStart, String> {
     let forced = encoding.as_deref().and_then(TextEncoding::from_label);
-    tauri::async_runtime::spawn_blocking(move || largefile::open_large_read(&path, forced))
+    let sessions = file_sessions(&window)?;
+    tauri::async_runtime::spawn_blocking(move || sessions.open_read(&path, forced))
         .await
         .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-pub async fn mf_large_read(id: String) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || largefile::read_large_chunk(&id))
+pub async fn mf_large_read(window: WebviewWindow, id: String) -> Result<tauri::ipc::Response, String> {
+    let sessions = file_sessions(&window)?;
+    tauri::async_runtime::spawn_blocking(move || sessions.read_chunk(&id))
         .await
         .map_err(|err| err.to_string())?
         .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
-pub fn mf_large_close(id: String) -> Result<(), String> {
-    largefile::close_large_read(&id);
+pub fn mf_large_close(window: WebviewWindow, id: String) -> Result<(), String> {
+    file_sessions(&window)?.close_read(&id);
     Ok(())
 }
 
-#[tauri::command]
-pub fn mf_large_write_begin(path: String, options: Value) -> Result<String, String> {
+#[tauri::command(async)]
+pub fn mf_large_write_begin(
+    window: WebviewWindow,
+    path: String,
+    options: Value,
+) -> Result<String, String> {
     let enc = options
         .get("encoding")
         .and_then(|v| v.as_str())
@@ -258,23 +278,23 @@ pub fn mf_large_write_begin(path: String, options: Value) -> Result<String, Stri
         .and_then(|v| v.as_str())
         .map(|s| if s == "crlf" { LineEnding::Crlf } else { LineEnding::Lf })
         .unwrap_or(LineEnding::Lf);
-    largefile::begin_large_write(&path, enc, eol)
+    file_sessions(&window)?.begin_write(&path, enc, eol, Expected::from_options(&options)?)
+}
+
+#[tauri::command(async)]
+pub fn mf_large_write_chunk(window: WebviewWindow, id: String, text: String) -> Result<(), String> {
+    file_sessions(&window)?.write_chunk(&id, &text)
+}
+
+#[tauri::command(async)]
+pub fn mf_large_write_end(window: WebviewWindow, id: String) -> Result<Value, String> {
+    let meta = file_sessions(&window)?.end_write(&id)?;
+    Ok(json!({ "mtime": mtime_ms(&meta), "size": meta.len(), "version": Version::new(&meta, None) }))
 }
 
 #[tauri::command]
-pub fn mf_large_write_chunk(id: String, text: String) -> Result<(), String> {
-    largefile::write_large_chunk(&id, &text)
-}
-
-#[tauri::command]
-pub fn mf_large_write_end(id: String) -> Result<Value, String> {
-    let mtime = largefile::end_large_write(&id)?;
-    Ok(json!({ "mtime": mtime }))
-}
-
-#[tauri::command]
-pub fn mf_large_write_abort(id: String) -> Result<(), String> {
-    largefile::abort_large_write(&id);
+pub fn mf_large_write_abort(window: WebviewWindow, id: String) -> Result<(), String> {
+    file_sessions(&window)?.abort_write(&id);
     Ok(())
 }
 
@@ -294,9 +314,14 @@ pub async fn mf_stat(path: String) -> Result<Option<Value>, String> {
 #[tauri::command]
 pub fn mf_create_file(path: String, content: Option<String>) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
-        fs::create_dir_all(parent).ok();
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(&path, content.unwrap_or_default()).map_err(|e| e.to_string())
+    let mut file = fs::File::create_new(path).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => "EEXIST".to_string(),
+        _ => e.to_string(),
+    })?;
+    file.write_all(content.unwrap_or_default().as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -356,23 +381,26 @@ pub fn mf_save_image(dir: String, file_name: String, data: Vec<u8>) -> Result<St
 #[tauri::command]
 pub async fn mf_open_workspace(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, SharedState>,
-    window_label: Option<String>,
     root: String,
     options: ScanOptions,
 ) -> Result<TreeNode, String> {
-    let label = caller_label(window_label)?;
+    let label = window.label();
     let tree = scan_folder(&root, &options)?;
-    let old_watcher = state.with_window(&label, |ctx| {
+    let paths = tree_paths_from(&tree);
+    let key = AppState::norm_path(&root).into();
+    let (old_watcher, scan_options) = state.with_window(label, |ctx| {
+        ctx.workspace_key = Some(key);
         ctx.root = Some(root.clone());
-        ctx.scan_options = options.clone();
-        ctx.tree_paths = tree_paths_from(&tree);
-        ctx.watcher.take()
+        *ctx.scan_options.write() = options;
+        ctx.tree_paths = paths;
+        (ctx.watcher.take(), ctx.scan_options.clone())
     })?;
     // Drop the previous watcher after releasing the window lock. Its thread can
     // still be reporting a change, and dropping it while that lock is held hangs.
     drop(old_watcher);
-    crate::windows::attach_workspace_watcher(&app, &state, &label, &root, &options);
+    crate::windows::attach_workspace_watcher(&app, &state, label, &root, scan_options);
     let recent = state.store.add_recent(&root, "folder");
     broadcast(&app, "mf:recent-changed", recent);
     crate::menu::rebuild_menu(&app, &state);
@@ -381,52 +409,65 @@ pub async fn mf_open_workspace(
 
 #[tauri::command]
 pub fn mf_refresh_workspace(
-    app: AppHandle,
     state: State<'_, SharedState>,
-    window_label: Option<String>,
+    window: WebviewWindow,
     options: ScanOptions,
 ) -> Result<Option<TreeNode>, String> {
-    let label = caller_label(window_label)?;
-    let root = state.with_window(&label, |ctx| {
-        ctx.scan_options = options.clone();
-        ctx.root.clone()
-    })?;
-    let Some(root) = root else { return Ok(None) };
-    let tree = scan_folder(&root, &options)?;
-    state.with_window(&label, |ctx| {
-        ctx.tree_paths = tree_paths_from(&tree);
-    })?;
-    Ok(Some(tree))
+    crate::windows::refresh_workspace_tree(&state, window.label(), Some(options))
 }
 
 #[tauri::command]
-pub fn mf_close_workspace(state: State<'_, SharedState>, window_label: Option<String>) -> Result<(), String> {
-    let label = caller_label(window_label)?;
-    state.with_window(&label, |ctx| {
+pub fn mf_close_workspace(state: State<'_, SharedState>, window: WebviewWindow) -> Result<(), String> {
+    let old_watcher = state.with_window(window.label(), |ctx| {
+        ctx.workspace_key = None;
         ctx.root = None;
         ctx.tree_paths.clear();
-        ctx.watcher = None;
-        ctx.extra_watcher = None;
+        ctx.watcher.take()
+    })?;
+    drop(old_watcher);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn mf_watch_files(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    window: WebviewWindow,
+    files: Vec<crate::watcher::WatchedFile>,
+) -> Result<(), String> {
+    state.with_window(window.label(), |ctx| {
+        if files.is_empty() {
+            ctx.file_watcher = None;
+            return;
+        }
+        let watcher = ctx.file_watcher.get_or_insert_with(|| {
+            let label = window.label().to_owned();
+            crate::watcher::FileWatcher::new(move |path, exists| {
+                let kind = if exists { "change" } else { "unlink" };
+                emit_to(&app, &label, "mf:file-changed", (path, kind));
+            })
+        });
+        watcher.set_files(files);
     })
 }
 
 #[tauri::command]
-pub fn mf_watch_files(state: State<'_, SharedState>, window_label: Option<String>, paths: Vec<String>) -> Result<(), String> {
-    let label = caller_label(window_label)?;
-    state.with_window(&label, |ctx| {
-        ctx.watched_files = paths.iter().map(|p| AppState::norm_path(p)).collect();
-    })
-}
-
-#[tauri::command]
-pub fn mf_search(root: String, query: String, options: Value) -> Result<Value, String> {
+pub async fn mf_search(root: String, query: String, options: Value) -> Result<tauri::ipc::Response, String> {
     let opts: SearchOptions = serde_json::from_value(options).map_err(|e| e.to_string())?;
-    Ok(serde_json::to_value(search_folder(&root, &query, &opts)?).unwrap())
+    tauri::async_runtime::spawn_blocking(move || {
+        let items = search_folder(&root, &query, &opts)?;
+        serde_json::to_string(&items).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+    })
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn mf_list_headings(root: String, options: ScanOptions) -> Result<Value, String> {
-    Ok(serde_json::to_value(list_headings(&root, &options)?).unwrap())
+pub async fn mf_list_headings(root: String, options: ScanOptions) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let items = list_headings(&root, &options)?;
+        serde_json::to_string(&items).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+    })
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -439,16 +480,17 @@ pub async fn mf_open_external(app: AppHandle, url: String) -> Result<(), String>
 
 #[tauri::command]
 pub fn mf_read_legal(app: AppHandle) -> Result<Value, String> {
-    let res = app.path().resource_dir().ok();
-    let read = |name: &str| -> String {
-        res.as_ref()
-            .map(|r| fs::read_to_string(r.join(name)).unwrap_or_default())
-            .unwrap_or_else(|| {
-                fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(name))
-                    .unwrap_or_default()
-            })
+    let dir = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let read = |name: &str| -> Result<String,String> {
+        let mut path = dir.join(name);
+        if cfg!(debug_assertions) && !path.exists() {
+            path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(name);
+        }
+        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        if text.trim().is_empty() { return Err(format!("Empty {name}")); }
+        Ok(text)
     };
-    Ok(json!({ "license": read("LICENSE"), "notices": read("THIRD_PARTY_NOTICES.md") }))
+    Ok(json!({ "license": read("LICENSE")?, "notices": read("THIRD_PARTY_NOTICES.md")? }))
 }
 
 #[tauri::command]
@@ -483,7 +525,9 @@ pub async fn mf_copy_image(app: AppHandle, src: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn mf_set_settings(app: AppHandle, state: State<'_, SharedState>, partial: Value) -> Result<Settings, String> {
+    let changed_source = partial.get("updateUrl").is_some();
     let next = state.store.set_settings(partial);
+    if changed_source { crate::updater_ext::reset(&app); }
     broadcast(&app, "mf:settings-changed", next.clone());
     crate::menu::rebuild_menu(&app, &state);
     Ok(next)
@@ -509,6 +553,59 @@ pub fn mf_clear_recent(app: AppHandle, state: State<'_, SharedState>) -> Result<
 pub fn mf_set_session(state: State<'_, SharedState>, session: SessionState) -> Result<(), String> {
     state.store.set_session(session);
     Ok(())
+}
+
+#[cfg(test)]
+mod create_file_tests {
+    use super::mf_create_file;
+    use std::fs;
+    use uuid::Uuid;
+
+    #[test]
+    fn duplicate_name_preserves_original_bytes() {
+        let path = std::env::temp_dir().join(format!("{}.md", Uuid::new_v4()));
+        let original = b"\xef\xbb\xbf# Original\r\n";
+        fs::write(&path, original).unwrap();
+
+        let result = mf_create_file(path.to_str().unwrap().into(), Some(String::new()));
+        let after = fs::read(&path).unwrap();
+        fs::remove_file(path).unwrap();
+
+        assert_eq!(after, original);
+        assert_eq!(result, Err("EEXIST".into()));
+    }
+
+    #[test]
+    fn creates_missing_parents_and_writes_initial_content() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let path = dir.join("笔记.md");
+        let name = path.to_str().unwrap();
+        mf_create_file(name.into(), Some("正文".into())).unwrap();
+        assert_eq!(mf_create_file(name.into(), None), Err("EEXIST".into()));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "正文");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod write_file_tests {
+    use super::*;
+
+    #[test]
+    fn lossy_shift_jis_save_leaves_original_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original.txt");
+        let name = path.to_str().unwrap();
+        fs::write(&path, b"original\r\n").unwrap();
+        let stamp = disk::stamp(&fs::metadata(&path).unwrap());
+        for symbol in ["¥", "‾", "😀"] {
+            let options = json!({"encoding": "shift_jis", "eol": "crlf"});
+            let result = mf_write_file(name.into(), format!("original\n{symbol}"), Some(options));
+            assert_eq!(result.unwrap_err(), "EENCODE:shift_jis", "{symbol}");
+            assert_eq!(fs::read(&path).unwrap(), b"original\r\n");
+            assert_eq!(disk::stamp(&fs::metadata(&path).unwrap()), stamp);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -620,7 +717,7 @@ pub async fn mf_update_download(app: AppHandle) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn mf_update_install(app: AppHandle) -> Result<(), String> {
-    crate::updater_ext::install(&app).await
+    crate::updater_ext::request_install(&app)
 }
 
 // Dialog commands
@@ -641,4 +738,18 @@ pub async fn mf_show_open_file(app: AppHandle, default_path: Option<String>) -> 
 pub async fn mf_show_open_folder(app: AppHandle) -> Result<Option<String>, String> {
     let folder = app.dialog().file().blocking_pick_folder();
     Ok(folder.map(|f| f.to_string()))
+}
+
+#[tauri::command]
+pub async fn mf_import_legacy(app: AppHandle, state: State<'_, SharedState>) -> Result<Option<bool>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let start = dirs::config_dir().unwrap_or_default().join("MarkFlow");
+    let Some(folder) = app.dialog().file().set_directory(start).blocking_pick_folder() else {return Ok(None)};
+    let result = state.store.import_legacy(&folder.into_path().map_err(|e|e.to_string())?)?;
+    if result {
+        broadcast(&app, "mf:settings-changed", state.store.settings());
+        broadcast(&app, "mf:recent-changed", state.store.recent());
+        let _ = crate::menu::rebuild_menu(&app, &state);
+    }
+    Ok(Some(result))
 }

@@ -98,8 +98,20 @@ export interface ScanOptions {
 export type TextEncoding = 'utf8' | 'utf8bom' | 'utf16le' | 'utf16be' | 'gb18030' | 'big5' | 'shift_jis' | 'euc-kr' | 'windows-1252'
 export type LineEnding = 'lf' | 'crlf'
 
+export interface FileVersion {
+  stamp: string
+  hash: string | null
+}
+
+export interface WriteResult {
+  mtime: number
+  size: number
+  version: FileVersion
+}
+
 export interface TextFileData {
   binary: false
+  version: FileVersion
   path: string
   /** Always uses "\n" line breaks; `eol` says what the file uses on disk. */
   content: string
@@ -122,6 +134,7 @@ export interface BinaryFileData {
 /** A text file too big to send in one piece: its text is streamed with largeOpen / largeRead. */
 export interface LargeFileData {
   binary: false
+  version: FileVersion
   large: true
   path: string
   mtime: number
@@ -153,6 +166,8 @@ export interface LargeChunk {
 export interface WriteOptions {
   encoding?: TextEncoding
   eol?: LineEnding
+  /** null requires exclusive creation. Omit only for a new Save As target or export. */
+  expectedVersion?: FileVersion | null
 }
 
 export interface StatResult {
@@ -361,6 +376,7 @@ export interface MarkFlowAPI {
   rendererReady(): void
   /** Resolves when `onOpenPaths` / other bridge listeners are subscribed. */
   whenBridgeListenersReady(): Promise<void>
+  forwardOpenPaths(paths: string[]): Promise<void>
   onOpenPaths(cb: (paths: string[]) => void): () => void
   onMenuCommand(cb: (cmd: MenuCommand, arg?: unknown) => void): () => void
   onBeforeClose(cb: () => void): () => void
@@ -368,7 +384,7 @@ export interface MarkFlowAPI {
   onRecentChanged(cb: (recent: RecentItem[]) => void): () => void
   onTreeChanged(cb: (tree: TreeNode) => void): () => void
   onFileChanged(cb: (path: string, kind: FileChangeKind) => void): () => void
-  closeWindow(): void
+  closeWindow(): Promise<void>
   closeCancelled(): void
   newWindow(): void
 
@@ -380,17 +396,17 @@ export interface MarkFlowAPI {
   /** Reads a file, detecting binary content, the encoding (unless given) and line endings. */
   readFile(path: string, encoding?: TextEncoding): Promise<FileData>
   /** Writes text in the given encoding / line endings (UTF-8 + LF by default). */
-  writeFile(path: string, content: string, options?: WriteOptions): Promise<{ mtime: number }>
+  writeFile(path: string, content: string, options?: WriteOptions): Promise<WriteResult>
   /** The OS file-type icon as a data URL (null when unavailable). */
   fileIcon(path: string): Promise<string | null>
   /** Large files: stream the text in chunks / write it back in chunks. */
-  largeOpen(path: string, encoding?: TextEncoding): Promise<LargeReadStart>
+  largeOpen(path: string, encoding?: TextEncoding): Promise<LargeReadStart & { version: FileVersion }>
   /** Raw bytes, up to the size reported by largeOpen. */
   largeRead(id: string): Promise<ArrayBuffer>
   largeClose(id: string): Promise<void>
-  largeWriteBegin(path: string, options: { encoding: TextEncoding; eol: LineEnding }): Promise<string>
+  largeWriteBegin(path: string, options: WriteOptions): Promise<string>
   largeWriteChunk(id: string, text: string): Promise<void>
-  largeWriteEnd(id: string): Promise<{ mtime: number }>
+  largeWriteEnd(id: string): Promise<WriteResult>
   largeWriteAbort(id: string): Promise<void>
   stat(path: string): Promise<StatResult | null>
   createFile(path: string, content?: string): Promise<void>
@@ -403,14 +419,15 @@ export interface MarkFlowAPI {
   openWorkspace(root: string, options: ScanOptions): Promise<TreeNode>
   refreshWorkspace(options: ScanOptions): Promise<TreeNode | null>
   closeWorkspace(): Promise<void>
-  watchFiles(paths: string[]): void
+  watchFiles(files: { path: string; stamp?: string }[]): void
   searchInFolder(root: string, query: string, options: SearchOptions & ScanOptions): Promise<SearchFileResult[]>
 
   openExternal(url: string): Promise<void>
+  importLegacy(): Promise<boolean | null>
   readLegal(): Promise<{ license: string; notices: string }>
   showItemInFolder(path: string): void
   openPath(path: string): Promise<string>
-  copyText(text: string): void
+  copyText(text: string): Promise<void>
   readClipboardText(): Promise<string>
   /** Native cut / copy / paste on the focused element (fires the real clipboard events). */
   editAction(action: 'cut' | 'copy' | 'paste'): void
@@ -427,7 +444,7 @@ export interface MarkFlowAPI {
   setSettings(partial: Partial<Settings>): Promise<Settings>
   addRecent(path: string, kind: 'file' | 'folder'): void
   clearRecent(): void
-  setSession(session: SessionState): void
+  setSession(session: SessionState): Promise<void>
   setDocumentState(state: { path: string | null; dirty: boolean; title: string }): void
 
   exportPDF(defaultPath: string): Promise<string | null>

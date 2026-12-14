@@ -3,7 +3,7 @@ use crate::locale::{cmd_def, cmd_label, key_of, to_accelerator, tr};
 use crate::windows;
 use std::path::Path;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_opener::OpenerExt;
 
 fn focused_label(state: &SharedState) -> Option<String> {
@@ -412,7 +412,7 @@ pub fn on_menu_event(app: &AppHandle, state: &SharedState, id: &str) {
                 let paths = vec![item.path.clone()];
                 let app2 = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = windows::open_paths(&app2, &st, paths).await;
+                    let _ = windows::open_paths(&app2, &st, paths, None);
                 });
             }
         }
@@ -446,7 +446,5 @@ pub fn on_menu_event(app: &AppHandle, state: &SharedState, id: &str) {
         }
         _ => {}
     }
-    if let Some(label) = focused_label(state) {
-        let _ = app.emit_to(&label, "mf:menu-command", (id, ()));
-    }
+    windows::dispatch_menu_command(app, state, id);
 }

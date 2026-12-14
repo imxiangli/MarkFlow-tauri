@@ -1,9 +1,7 @@
-use crate::backups::BackupEntry;
 use crate::scanner::{ScanOptions, TreeNode};
 use crate::store::Store;
-use crate::watcher::{TreeWatcher, watch_files};
-use notify::RecommendedWatcher;
-use parking_lot::Mutex;
+use crate::watcher::{FileWatcher, TreeWatcher};
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,17 +9,29 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[derive(Default)]
 pub struct WindowCtx {
-    pub label: String,
+    /// Normalized workspace assigned to this window, including one still opening.
+    pub workspace_key: Option<PathBuf>,
     pub root: Option<String>,
-    pub scan_options: ScanOptions,
+    pub scan_options: Arc<RwLock<ScanOptions>>,
     pub tree_paths: HashSet<String>,
-    pub watched_files: HashSet<String>,
     pub ready: bool,
     pub pending_paths: Vec<String>,
+    pub pending_menu_commands: Vec<String>,
     pub restore_session: bool,
     pub allow_close: bool,
     pub watcher: Option<TreeWatcher>,
-    pub extra_watcher: Option<RecommendedWatcher>,
+    pub file_watcher: Option<FileWatcher>,
+    pub file_sessions: Arc<crate::largefile::Sessions>,
+}
+
+impl WindowCtx {
+    pub fn mark_ready(&mut self) -> (Vec<String>, Vec<String>) {
+        self.ready = true;
+        (
+            std::mem::take(&mut self.pending_paths),
+            std::mem::take(&mut self.pending_menu_commands),
+        )
+    }
 }
 
 pub struct AppState {
@@ -83,17 +93,13 @@ pub fn window_from_call(app: &AppHandle, label: Option<String>) -> Result<Webvie
 }
 
 pub fn broadcast(app: &AppHandle, event: &str, payload: impl serde::Serialize) {
-    let payload = serde_json::to_value(payload).unwrap_or(serde_json::Value::Null);
-    for (_, w) in app.webview_windows() {
-        let _ = w.emit(event, payload.clone());
-    }
+    // Emitter::emit already broadcasts to every window.
+    let _ = app.emit(event, &payload);
 }
 
 pub fn emit_to(app: &AppHandle, label: &str, event: &str, payload: impl serde::Serialize) {
-    if let Some(w) = app.get_webview_window(label) {
-        let payload = serde_json::to_value(payload).unwrap_or(serde_json::Value::Null);
-        let _ = w.emit(event, payload);
-    }
+    let payload = serde_json::to_value(payload).unwrap_or(serde_json::Value::Null);
+    let _ = app.emit_to(label, event, payload);
 }
 
 pub type SharedState = Arc<AppState>;

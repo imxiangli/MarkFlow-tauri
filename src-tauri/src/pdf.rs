@@ -1,29 +1,33 @@
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
 use crate::pdf_mac;
 
-pub async fn export_pdf(app: &AppHandle, label: &str, default_path: &str) -> Result<Option<String>, String> {
+#[cfg(not(target_os = "macos"))]
+pub async fn export_pdf(_: &AppHandle, _: &str, _: &str) -> Result<Option<String>, String> {
+    Err("PDF export is unavailable on this platform. Use Print to save as PDF.".into())
+}
+
+#[cfg(target_os = "macos")]
+pub async fn export_pdf(
+    app: &AppHandle,
+    label: &str,
+    default_path: &str,
+) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
+    let path = std::path::Path::new(default_path);
     let picked = app
         .dialog()
         .file()
-        .set_file_name(default_path)
+        .set_directory(path.parent().unwrap_or_else(|| std::path::Path::new(".")))
+        .set_file_name(path.file_name().unwrap_or_default().to_string_lossy())
         .add_filter("PDF", &["pdf"])
         .blocking_save_file();
     let Some(dest) = picked else { return Ok(None) };
-    let dest = dest.to_string();
+    let dest = dest.into_path().map_err(|e| e.to_string())?;
     let win = app.get_webview_window(label).ok_or("No window")?;
-    #[cfg(target_os = "macos")]
-    {
-        pdf_mac::write_webview_pdf(&win, std::path::Path::new(&dest)).await?;
-        return Ok(Some(dest));
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = win;
-        Err("PDF export is only wired on macOS in this dev build".into())
-    }
+    pdf_mac::write_webview_pdf(&win, &dest).await?;
+    Ok(Some(dest.to_string_lossy().into_owned()))
 }
 
 pub async fn print_dialog(app: &AppHandle, label: &str) -> Result<bool, String> {
@@ -33,7 +37,7 @@ pub async fn print_dialog(app: &AppHandle, label: &str) -> Result<bool, String> 
     #[cfg(target_os = "macos")]
     {
         pdf_mac::prepare_print_export(&win).await?;
-        let res = win.eval("window.print(); true").map(|_| true);
+        let res = win.print().map(|_| true);
         pdf_mac::cleanup_print_export(&win);
         return res.map_err(|e| e.to_string());
     }

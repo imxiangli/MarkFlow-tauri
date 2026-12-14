@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { DEFAULT_SETTINGS, type LineEnding, type Platform, type RecentItem, type Settings, type TextEncoding, type TreeNode, type ViewMode } from '@shared/types'
+import { DEFAULT_SETTINGS, type FileVersion, type LineEnding, type Platform, type RecentItem, type Settings, type TextEncoding, type TreeNode, type ViewMode } from '@shared/types'
 import type { Locale } from '@shared/i18n'
 import type { UpdateState } from '@shared/update'
 import type { Heading } from '@/markdown/md'
@@ -15,6 +15,7 @@ export interface Tab {
   content: string
   saved: string
   mtime: number
+  version?: FileVersion
   externalChange: boolean
   deleted: boolean
   /** Built-in documents (e.g. the syntax guide) that are not backed by a file yet. */
@@ -22,6 +23,8 @@ export interface Tab {
   /** On-disk encoding and line endings, kept when saving (UTF-8 / LF when absent). */
   encoding?: TextEncoding
   eol?: LineEnding
+  /** Only an explicit encoding choice should disable detection on large-file reload. */
+  encodingExplicit?: boolean
   /** Line endings on disk; differs from `eol` after switching LF / CRLF until the next save. */
   savedEol?: LineEnding
   /** File size in bytes. */

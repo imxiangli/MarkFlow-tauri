@@ -10,7 +10,7 @@
  *    heading anchors, [TOC], YAML front matter, [[wikilinks]] and ![[embeds]]
  */
 import MarkdownItCtor, { type MarkdownIt, type StateCore, type StateInline, type Token } from 'markdown-it'
-import { highlightCode, hljs, preloadHighlightLanguages } from './highlight.ts'
+import { highlightCode } from './highlight.ts'
 import { ensureKatex, katexOrNull } from './katexLazy.ts'
 
 import { load as loadYaml } from 'js-yaml'
@@ -466,18 +466,7 @@ function createMarkdown(locale: MdLocale): MarkdownIt {
       return `<div class="mf-diagram mf-diagram-${diagram}" data-kind="${diagram}"${lineAttr}><pre class="mf-diagram-source">${escapeHtml(code)}</pre></div>\n`
     }
 
-    let highlighted = ''
-    if (lang) {
-      void highlightCode(code, lang)
-      if (hljs.getLanguage(lang)) {
-        try {
-          highlighted = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-        } catch {
-          highlighted = ''
-        }
-      }
-    }
-    if (!highlighted) highlighted = escapeHtml(code)
+    const highlighted = highlightCode(code, lang) || escapeHtml(code)
     token.attrJoin('class', 'mf-code')
     if (lang) token.attrSet('data-lang', lang)
     return `<pre${slf.renderAttrs(token)}><code class="hljs${lang ? ` language-${escapeHtml(lang)}` : ''}">${highlighted}</code></pre>\n`
@@ -504,7 +493,7 @@ function createMarkdown(locale: MdLocale): MarkdownIt {
 
 const instances = new Map<MdLocale, MarkdownIt>()
 
-void preloadHighlightLanguages()
+
 void ensureKatex().then(() => instances.clear())
 
 export function getMarkdown(locale: MdLocale): MarkdownIt {

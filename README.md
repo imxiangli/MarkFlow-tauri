@@ -93,6 +93,12 @@ npm run tauri dev
 
 如需生成安装包，运行 `npm run tauri build`，构建产物位于 `src-tauri/target/release/bundle/`。
 
+## 迁入旧版数据与更新
+
+在「设置 → 高级」选择「导入旧版 MarkFlow 数据」，选择包含 `markflow-config.json` 或 `backups` 的旧版数据目录。macOS 通常位于 `~/Library/Application Support/MarkFlow`。导入会应用旧版偏好，保留当前更新地址，并在最近记录未满 20 条时追加旧记录。下次启动会合并会话，恢复未保存的草稿。每个配置目录仅导入一次，原目录保持不变。
+
+在线更新默认关闭。发布配置与适用平台见[更新说明](docs/update-server.md)。
+
 ## 许可证
 
 本项目采用 [MIT 许可证](LICENSE)。第三方依赖的许可信息见 [第三方声明](THIRD_PARTY_NOTICES.md)。

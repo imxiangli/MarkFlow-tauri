@@ -1,13 +1,12 @@
-#![cfg(target_os = "macos")]
-
 use block2::RcBlock;
-use objc2::MainThreadMarker;
-use objc2_foundation::{NSData, NSError};
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, MainThreadMarker};
+use objc2_foundation::{NSData, NSError, NSPoint, NSRect, NSSize, NSString};
 use objc2_web_kit::{WKPDFConfiguration, WKWebView};
-use std::path::Path;
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{path::Path, sync::Mutex, time::Duration};
 use tauri::WebviewWindow;
+
+#[link(name = "PDFKit", kind = "framework")]
+extern "C" {}
 
 const PREPARE_EXPORT_JS: &str = r#"
 (function () {
@@ -22,7 +21,7 @@ const PREPARE_EXPORT_JS: &str = r#"
 })();
 "#;
 
-const CLEANUP_EXPORT_JS: &str = "document.documentElement.classList.remove('mf-print-export');";
+const CLEANUP_EXPORT_JS: &str = "document.documentElement.classList.remove('mf-print-export');document.getElementById('mf-columns')?.remove();document.getElementById('mf-pdf-page')?.remove();";
 
 pub async fn prepare_print_export(win: &WebviewWindow) -> Result<(), String> {
     win.eval(PREPARE_EXPORT_JS).map_err(|e| e.to_string())?;
@@ -34,57 +33,111 @@ pub fn cleanup_print_export(win: &WebviewWindow) {
     let _ = win.eval(CLEANUP_EXPORT_JS);
 }
 
-pub async fn write_webview_pdf(win: &WebviewWindow, dest: &Path) -> Result<(), String> {
-    prepare_print_export(win).await?;
-    let dest = dest.to_path_buf();
-    let slot = Arc::new(Mutex::new(None));
-    let slot2 = slot.clone();
-    win.with_webview(move |platform| {
-        *slot2.lock().unwrap() = Some(create_pdf_bytes(platform.inner()));
+// Let WebKit lay out line breaks and images before taking one PDF rectangle
+// per column. Never wait synchronously on the WebView thread.
+const LAYOUT: &str = r#"(() => {
+ const body=document.querySelector('.preview-scroll .markdown-body');
+ if (!body) return 0;
+ const style=document.createElement('style');
+ style.id='mf-columns';
+ style.textContent=`html.mf-print-export .preview-scroll .markdown-body {
+ position:absolute!important;left:0!important;top:0!important;margin:0!important;
+ width:710px!important;height:1020px!important;column-width:710px;column-gap:84px;
+ column-fill:auto;overflow:visible!important;overflow-wrap:anywhere;}
+ .markdown-body img,.markdown-body svg {max-height:1000px!important;max-width:100%!important;object-fit:contain;break-inside:avoid}
+ .markdown-body pre {white-space:pre-wrap!important;overflow-wrap:anywhere}
+ .markdown-body tr {break-inside:avoid}`;
+ document.head.appendChild(style);
+ const box=body.getBoundingClientRect();
+ style.textContent+=`html.mf-print-export .markdown-body {translate:${-box.left+42}px ${-box.top+51}px}`;
+ return Math.ceil((body.scrollWidth+84)/794);
+})()"#;
+
+async fn pages(win: &WebviewWindow) -> Result<usize, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    win.with_webview(move |w| unsafe {
+        let tx = Mutex::new(Some(tx));
+        let callback = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            let count: usize = if value.is_null() || !error.is_null() {
+                0
+            } else {
+                msg_send![value, unsignedIntegerValue]
+            };
+            if let Some(tx) = tx.lock().unwrap().take() {
+                let _ = tx.send(count);
+            }
+        });
+        let wk = &*w.inner().cast::<WKWebView>();
+        wk.evaluateJavaScript_completionHandler(&NSString::from_str(LAYOUT), Some(&callback));
     })
     .map_err(|e| e.to_string())?;
-    let bytes = slot.lock().unwrap().take().ok_or("PDF export failed")??;
-    cleanup_print_export(win);
-    std::fs::write(&dest, bytes).map_err(|e| e.to_string())
-}
-
-fn create_pdf_bytes(webview_ptr: *mut std::ffi::c_void) -> Result<Vec<u8>, String> {
-    MainThreadMarker::new().ok_or("PDF export must run on the main thread")?;
-    unsafe { create_pdf_bytes_inner(webview_ptr) }
-}
-
-unsafe fn create_pdf_bytes_inner(webview_ptr: *mut std::ffi::c_void) -> Result<Vec<u8>, String> {
-    let wk: &WKWebView = &*(webview_ptr as *const WKWebView);
-    let mtm = MainThreadMarker::new().ok_or("main thread")?;
-    let config = WKPDFConfiguration::new(mtm);
-    config.setAllowTransparentBackground(false);
-
-    let (tx, rx) = mpsc::sync_channel::<Result<Vec<u8>, String>>(1);
-    let block = RcBlock::new(move |data: *mut NSData, error: *mut NSError| {
-        if !data.is_null() {
-            let bytes = unsafe { &*data }.to_vec();
-            let _ = tx.send(Ok(bytes));
-        } else if !error.is_null() {
-            let _ = tx.send(Err("WKWebView PDF export failed".into()));
-        } else {
-            let _ = tx.send(Err("WKWebView PDF export returned no data".into()));
-        }
-    });
-    unsafe {
-        wk.createPDFWithConfiguration_completionHandler(Some(&config), &block);
+    let n = rx.await.map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("No preview to export".into());
     }
+    Ok(n)
+}
 
-    let deadline = Instant::now() + Duration::from_secs(120);
-    loop {
-        match rx.try_recv() {
-            Ok(v) => return v,
-            Err(mpsc::TryRecvError::Disconnected) => return Err("PDF handler dropped".into()),
-            Err(mpsc::TryRecvError::Empty) => {
-                if Instant::now() >= deadline {
-                    return Err("PDF export timed out".into());
-                }
-                std::thread::sleep(Duration::from_millis(10));
+async fn page(win: &WebviewWindow, index: usize) -> Result<Vec<u8>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    win.with_webview(move |w| unsafe {
+        let tx = Mutex::new(Some(tx));
+        let callback = RcBlock::new(move |value: *mut NSData, error: *mut NSError| {
+            let data = if value.is_null() || !error.is_null() {
+                None
+            } else {
+                Some((*value).to_vec())
+            };
+            if let Some(tx) = tx.lock().unwrap().take() {
+                let _ = tx.send(data);
             }
-        }
+        });
+        let config = WKPDFConfiguration::new(MainThreadMarker::new().unwrap());
+        config.setRect(NSRect::new(
+            NSPoint::new(794. * index as f64, 0.),
+            NSSize::new(794., 1122.),
+        ));
+        let wk = &*w.inner().cast::<WKWebView>();
+        wk.createPDFWithConfiguration_completionHandler(Some(&config), &callback);
+    })
+    .map_err(|e| e.to_string())?;
+    rx.await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "WebKit PDF failed".into())
+}
+
+async fn render(win: &WebviewWindow) -> Result<Vec<u8>, String> {
+    let n = pages(win).await?;
+    let mut documents = Vec::new();
+    for i in 0..n {
+        documents.push(page(win, i).await?);
     }
+    // PDFDocument retains inserted pages. Keep all Objective-C objects local.
+    unsafe {
+        let merged: Retained<AnyObject> = msg_send![class!(PDFDocument), new];
+        for (i, bytes) in documents.into_iter().enumerate() {
+            let data = NSData::from_vec(bytes);
+            let alloc: objc2::rc::Allocated<AnyObject> = msg_send![class!(PDFDocument), alloc];
+            let doc: Option<Retained<AnyObject>> = msg_send![alloc,initWithData:&*data];
+            let doc = doc.ok_or("Invalid PDF")?;
+            let page: Option<Retained<AnyObject>> = msg_send![&*doc,pageAtIndex:0usize];
+            let page = page.ok_or("Missing page")?;
+            let _: () = msg_send![&*merged,insertPage:&*page,atIndex:i];
+        }
+        let bytes: Option<Retained<NSData>> = msg_send![&*merged, dataRepresentation];
+        Ok(bytes.ok_or("Cannot combine PDF pages")?.to_vec())
+    }
+}
+
+pub async fn write_webview_pdf(win: &WebviewWindow, dest: &Path) -> Result<(), String> {
+    prepare_print_export(win).await?;
+    let result = tokio::time::timeout(Duration::from_secs(120), render(win)).await;
+    cleanup_print_export(win);
+    let bytes = result.map_err(|_| "PDF timeout")??;
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("Invalid destination")?)
+        .map_err(|e| e.to_string())?;
+    tmp.write_all(&bytes).map_err(|e| e.to_string())?;
+    tmp.persist(dest).map_err(|e| e.to_string())?;
+    Ok(())
 }

@@ -100,10 +100,11 @@ export function installMarkFlowBridge(): void {
 
   const api: MarkFlowAPI = {
     platform,
-    getInitialState: () => invoke('mf_get_initial_state', { windowLabel: getCurrentWindow().label }),
+    getInitialState: () => invoke('mf_get_initial_state'),
     rendererReady: () => {
-      void invoke('mf_renderer_ready2', { windowLabel: getCurrentWindow().label })
+      void invoke('mf_renderer_ready2')
     },
+    forwardOpenPaths: (paths) => invoke('mf_forward_open_paths', { paths }),
     onOpenPaths: (cb) => on('mf:open-paths', cb),
     onMenuCommand: (cb) =>
       on('mf:menu-command', (payload) => {
@@ -120,7 +121,7 @@ export function installMarkFlowBridge(): void {
         cb(path, kind)
       }),
     closeWindow: () => {
-      void invoke('mf_close_window', windowArgs())
+      return invoke<void>('mf_close_window', windowArgs())
     },
     closeCancelled: () => {
       void invoke('mf_close_cancelled')
@@ -162,23 +163,22 @@ export function installMarkFlowBridge(): void {
     saveImage: (dir, fileName, data) => invoke('mf_save_image', { dir, fileName, data: Array.from(new Uint8Array(data)) }),
     copyFile: (src, dest) => invoke('mf_copy_file', { src, dest }),
 
-    openWorkspace: (root, options) => invoke('mf_open_workspace', windowArgs({ root, options })),
-    refreshWorkspace: (options) => invoke('mf_refresh_workspace', windowArgs({ options })),
-    closeWorkspace: () => invoke('mf_close_workspace', windowArgs()),
-    watchFiles: (paths) => {
-      void invoke('mf_watch_files', windowArgs({ paths }))
+    openWorkspace: (root, options) => invoke('mf_open_workspace', { root, options }),
+    refreshWorkspace: (options) => invoke('mf_refresh_workspace', { options }),
+    closeWorkspace: () => invoke('mf_close_workspace'),
+    watchFiles: (files) => {
+      void invoke('mf_watch_files', { files })
     },
     searchInFolder: (root, query, options) => invoke('mf_search', { root, query, options }),
 
     openExternal: (url) => invoke('mf_open_external', { url }),
+    importLegacy: () => invoke("mf_import_legacy"),
     readLegal: () => invoke('mf_read_legal'),
     showItemInFolder: (path) => {
       void invoke('mf_show_item_in_folder', { path })
     },
     openPath: (path) => invoke('mf_open_path', { path }),
-    copyText: (text) => {
-      void writeText(text)
-    },
+    copyText: (text) => writeText(text),
     readClipboardText: () => readText(),
     editAction: (action) => {
       void emit('mf:edit-action', { action })
@@ -231,7 +231,7 @@ export function installMarkFlowBridge(): void {
       void invoke('mf_clear_recent')
     },
     setSession: (session) => {
-      void invoke('mf_set_session', { session })
+      return invoke<void>('mf_set_session', { session })
     },
     setDocumentState: (state) => {
       void invoke('mf_set_document_state', windowArgs({ state }))
@@ -272,7 +272,7 @@ export function installMarkFlowBridge(): void {
     if (event.payload.type === 'drop') {
       const paths = event.payload.paths
       if (paths.length) {
-        void invoke('mf_forward_open_paths', { paths })
+        void api.forwardOpenPaths(paths)
       }
     }
   })

@@ -128,7 +128,7 @@ export function UpdatePanel() {
             type="text"
             defaultValue={updateUrl}
             key={updateUrl}
-            placeholder={t('update.serverPlaceholder', { source: u.source ?? 'GitHub Releases' })}
+            placeholder={t('update.serverPlaceholder', { source: u.source ?? 'HTTPS' })}
             spellCheck={false}
             onBlur={(e) => e.target.value.trim() !== updateUrl && void updateSettings({ updateUrl: e.target.value.trim() })}
             onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}

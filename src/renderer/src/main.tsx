@@ -11,7 +11,7 @@ import {
   handleFileChanged,
   openFile,
   openFolder,
-  openPaths,
+  openPathsHere,
   restoreBackups,
   runMenuCommand,
   startPersistence
@@ -50,7 +50,9 @@ async function bootstrap(): Promise<void> {
     document.documentElement.lang = getState().locale
   })
   api.onRecentChanged((recent) => setState({ recent }))
-  api.onTreeChanged((tree) => setState({ tree }))
+  api.onTreeChanged((tree) => {
+    if (tree.path === getState().root) setState({ tree })
+  })
   api.onFileChanged((path, kind) => void handleFileChanged(path, kind))
   api.onMenuCommand((cmd) => runMenuCommand(cmd))
   installShortcuts()
@@ -58,7 +60,11 @@ async function bootstrap(): Promise<void> {
   api.onFullScreen((full) => {
     if (!full && getState().focusMode) setState({ focusMode: false })
   })
-  api.onOpenPaths((paths) => void openPaths(paths))
+  // A second delivery can arrive while the first one is still opening its folder.
+  let opening = Promise.resolve()
+  api.onOpenPaths((paths) => {
+    opening = opening.then(() => openPathsHere(paths)).catch((error) => console.warn('[open-paths]', error))
+  })
   api.onBeforeClose(() => void handleBeforeClose())
   api.onUpdateState((update) => setState({ update }))
   void api.getUpdateState().then((update) => setState({ update }))
@@ -83,7 +89,7 @@ async function bootstrap(): Promise<void> {
 
   setState({ ready: true })
   startPersistence()
-  if (launchPaths.length) await openPaths(launchPaths)
+  if (launchPaths.length) await openPathsHere(launchPaths)
   api.rendererReady()
 }
 

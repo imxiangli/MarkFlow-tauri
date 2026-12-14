@@ -1,9 +1,44 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { linuxDefaultEditor, updateMimeDefaults } from '../src/main/linux-file-associations.ts'
+
+test('macOS bundle registers documents and folders as alternate handlers', { skip: process.platform !== 'darwin' }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'markflow-bundle-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const config = JSON.parse(await readFile(new URL('../src-tauri/tauri.macos.conf.json', import.meta.url), 'utf8'))
+  const [node, script] = config.build.beforeBundleCommand.split(' ')
+  assert.equal(node, 'node')
+  const associations = 'src/shared/file-associations.json'
+  for (const file of [script, associations]) {
+    await mkdir(dirname(join(dir, file)), { recursive: true })
+    await copyFile(new URL('../' + file, import.meta.url), join(dir, file))
+  }
+  execFileSync(process.execPath, [script], { cwd: dir })
+  const plist = join(dir, 'src-tauri', config.bundle.macOS.infoPlist)
+  const info = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }))
+  const { mac } = JSON.parse(await readFile(join(dir, associations), 'utf8'))
+  const [editor, folder] = info.CFBundleDocumentTypes
+  assert.equal(editor.CFBundleTypeRole, 'Editor')
+  assert.equal(editor.LSHandlerRank, 'Alternate')
+  assert.equal(folder.CFBundleTypeRole, 'Viewer')
+  assert.equal(folder.LSHandlerRank, 'Alternate')
+  assert.deepEqual(folder.LSItemContentTypes, ['public.folder'])
+  for (const id of [...mac.types, 'public.text', 'public.source-code', 'public.script']) {
+    assert.ok(editor.LSItemContentTypes.includes(id), id)
+  }
+  const markdown = { id: 'net.daringfireball.markdown', extensions: mac.markdownExtensions }
+  for (const { id, extensions } of [markdown, ...mac.importedTypes]) {
+    const type = info.UTImportedTypeDeclarations.find((item: { UTTypeIdentifier: string }) => item.UTTypeIdentifier === id)
+    assert.ok(editor.LSItemContentTypes.includes(id), id)
+    assert.deepEqual(type.UTTypeTagSpecification['public.filename-extension'], extensions, id)
+  }
+  const imported = mac.importedTypes.flatMap((type: { extensions: string[] }) => type.extensions)
+  assert.deepEqual(editor.CFBundleTypeExtensions, [...mac.markdownExtensions, ...mac.extensions, ...imported])
+})
 
 test('Linux defaults preserve fallbacks, unrelated MIME types and other sections', () => {
   const original = [
@@ -66,5 +101,23 @@ test('Linux uses the registered desktop file and honors desktop-specific user pr
       else process.env[key] = value
     }
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('Windows and Linux bundle registrations cover the shared types', async () => {
+  const read = async (path: string) => JSON.parse(await readFile(new URL('../' + path, import.meta.url), 'utf8'))
+  const { mac, linux } = await read('src/shared/file-associations.json')
+  const windows = (await read('src-tauri/tauri.windows.conf.json')).bundle
+  assert.equal(windows.fileAssociations, undefined)
+  const hooks = await readFile(new URL('../src-tauri/' + windows.windows.nsis.installerHooks, import.meta.url), 'utf8')
+  assert.match(hooks, /OpenWithProgids/)
+  assert.match(hooks, /NSIS_HOOK_POSTUNINSTALL/)
+  const extensions = [...hooks.matchAll(/!insertmacro \$\{ACTION\} (\w+)/g)].map(m => m[1])
+  const desktop = (await read('src-tauri/tauri.linux.conf.json')).bundle.fileAssociations
+  assert.deepEqual(extensions.sort(), [...mac.markdownExtensions, ...mac.extensions, 'ts',
+    ...mac.importedTypes.flatMap((t: { extensions: string[] }) => t.extensions)].sort())
+  assert.deepEqual(desktop.map((t: { mimeType: string }) => t.mimeType), linux)
+  for (const [mime, ext] of [['application/toml', 'toml'], ['text/x-csharp', 'cs'], ['text/rust', 'rs']]) {
+    assert.deepEqual(desktop.find((t: { mimeType: string }) => t.mimeType === mime).ext, [ext])
   }
 })

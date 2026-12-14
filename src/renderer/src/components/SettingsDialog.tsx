@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 import type { Settings } from '@shared/types'
 import { updateSettings } from '@/actions'
 import { useT } from '@/lib/i18n'
-import { setState, useStore } from '@/store'
+import { setState, toast, useStore } from '@/store'
 import { FileAssociationSettings } from './FileAssociationSettings'
 import { UpdatePanel } from './UpdatePanel'
 
@@ -211,6 +211,15 @@ export function SettingsDialog() {
           {section === 'advanced' && (
             <>
               <h3>{t('settings.advanced')}</h3>
+              <p className="setting-desc">{t('settings.importHint')}</p>
+              <button className="btn" onClick={async () => {
+                try {
+                  const result = await window.mf.importLegacy()
+                  if (result !== null) toast(t(result ? 'settings.importDone' : 'settings.imported'))
+                } catch (e) {
+                  toast(String(e), 'error')
+                }
+              }}>{t('settings.importLegacy')}</button>
               <Toggle k="enablePlantUML" label={t('settings.enablePlantUML')} />
               <Row label={t('settings.plantumlServer')}>
                 <TextInput k="plantumlServer" />

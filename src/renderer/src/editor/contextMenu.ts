@@ -1,3 +1,4 @@
+import { copyText } from '@/lib/clipboard'
 /**
  * Right-click menu of the source editor (and of the inline block editor in reading mode):
  * clipboard, Markdown formatting, and actions for what was clicked — a link, an image,
@@ -158,8 +159,7 @@ function contextAt(state: EditorState, pos: number): Context {
 /* ------------------------------------------------------------------ */
 
 function copy(text: string): void {
-  window.mf.copyText(text)
-  toast(t('toast.copied'), 'success', 1500)
+  void copyText(text)
 }
 
 function selectRange(view: EditorView, r: Range): void {

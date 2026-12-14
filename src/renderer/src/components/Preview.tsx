@@ -1,3 +1,4 @@
+import { copyText } from '@/lib/clipboard'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Code2, Copy, Crosshair, Eye, Maximize2, PenLine, Plus } from 'lucide-react'
@@ -174,6 +175,7 @@ export function Preview({ visible }: { visible: boolean }) {
       const promise = new Promise<void>((r) => (resolve = r))
       idle.current = { promise, resolve }
     }
+    const pending = idle.current
     const delay = switching || renderNow.current ? 0 : content.length > 300_000 ? 350 : 110
     renderNow.current = false
     const timer = window.setTimeout(() => {
@@ -226,13 +228,16 @@ export function Preview({ visible }: { visible: boolean }) {
           invalidateAnchors()
           window.dispatchEvent(new Event('mf-preview-rendered'))
         }
-        if (rendered.current?.key === key + '|' + content) {
-          idle.current?.resolve()
-          idle.current = null
-        }
+      }).catch((err) => console.warn('[diagram]', err)).finally(() => {
+        pending.resolve()
+        if (idle.current === pending) idle.current = null
       })
     }, delay)
-    return () => window.clearTimeout(timer)
+    return () => {
+      window.clearTimeout(timer)
+      pending.resolve()
+      if (idle.current === pending) idle.current = null
+    }
   }, [visible, tabId, content, theme, locale, plantumlEnabled, plantumlServer, filePath, root, t, sourceSeq, editing])
 
   // Scroll to a heading / line on request (outline clicks, search results, links).
@@ -291,8 +296,7 @@ export function Preview({ visible }: { visible: boolean }) {
         const now = source.split('\n').slice(ed.range.start, ed.range.end).join('\n')
         if (now !== ed.original) {
           // The document changed underneath (e.g. reloaded from disk): don't guess.
-          window.mf.copyText(text)
-          toast(t('block.conflict'), 'error', 6000)
+          void copyText(text, false).then(ok => { if (ok) toast(t('block.conflict'), 'error', 6000) })
           return
         }
         next = replaceLines(source, ed.range, text)
@@ -453,7 +457,7 @@ export function Preview({ visible }: { visible: boolean }) {
     })
   }
 
-  const onClick = (e: React.MouseEvent) => {
+  const onClick = async (e: React.MouseEvent) => {
     const target = e.target as HTMLElement
     const tabNow = activeTab()
     if (!tabNow) return
@@ -477,7 +481,7 @@ export function Preview({ visible }: { visible: boolean }) {
     const copy = target.closest<HTMLButtonElement>('.mf-copy-btn')
     if (copy) {
       const code = copy.closest('pre')?.querySelector('code')?.textContent ?? ''
-      window.mf.copyText(code.replace(/\n$/, ''))
+      if (!(await copyText(code.replace(/\n$/, ''), false))) return
       copy.textContent = t('preview.copied')
       copy.classList.add('done')
       setTimeout(() => {
@@ -524,8 +528,7 @@ export function Preview({ visible }: { visible: boolean }) {
     const tabNow = activeTab()
     if (!body || !tabNow || target.closest('.mf-block-editor-host, .block-tools')) return
     const copied = (text: string) => {
-      window.mf.copyText(text)
-      toast(t('toast.copied'), 'success', 1500)
+      void copyText(text)
     }
     const items: MenuItem[] = []
 
@@ -696,8 +699,7 @@ export function Preview({ visible }: { visible: boolean }) {
           <button
             title={t('block.copy')}
             onClick={() => {
-              window.mf.copyText(blockSource(hover.start))
-              toast(t('block.copied'), 'success', 1500)
+              void copyText(blockSource(hover.start))
             }}
           >
             <Copy size={14} />

@@ -4,7 +4,7 @@
  * streams the lines back in chunks.
  */
 import { Text } from '@codemirror/state'
-import type { LineEnding, MarkFlowAPI, TextEncoding } from '@shared/types'
+import type { FileVersion, LargeReadStart, LineEnding, MarkFlowAPI, TextEncoding, WriteOptions, WriteResult } from '@shared/types'
 import { EolNormalizer } from '../../../shared/lineEndings.ts'
 
 const DECODER_LABELS: Partial<Record<TextEncoding, string>> = {
@@ -13,13 +13,29 @@ const DECODER_LABELS: Partial<Record<TextEncoding, string>> = {
   utf16be: 'utf-16be'
 }
 
+// Same order as the native sample detector. Only guesses may be revised.
+// A BOM or an explicit choice takes precedence over automatic detection.
+const DETECTION_ORDER: readonly TextEncoding[] = ['utf8', 'gb18030', 'big5', 'shift_jis', 'euc-kr', 'windows-1252']
+type Reader = Pick<MarkFlowAPI, 'largeOpen' | 'largeRead' | 'largeClose'>
+type ReadStart = LargeReadStart & { version: FileVersion }
+
 /** Documents loaded for tabs whose editor state hasn't been created yet. */
 export const largeDocs = new Map<string, Text>()
 
 export interface LoadedLarge {
   doc: Text
+  version: FileVersion
   encoding: TextEncoding
   eol: LineEnding
+}
+
+export class LargeDecodeError extends Error {
+  encoding: TextEncoding
+
+  constructor(encoding: TextEncoding) {
+    super(`Cannot decode file as ${encoding}`)
+    this.encoding = encoding
+  }
 }
 
 /**
@@ -31,12 +47,41 @@ export async function loadLargeDoc(
   encoding: TextEncoding | undefined,
   onProgress: (fraction: number) => void,
   keepGoing: () => boolean,
-  api: Pick<MarkFlowAPI, 'largeOpen' | 'largeRead' | 'largeClose'> = window.mf
+  api: Reader = window.mf
 ): Promise<LoadedLarge | null> {
-  const start = await api.largeOpen(path, encoding)
+  const first = await api.largeOpen(path, encoding)
+  const guess = encoding === undefined ? DETECTION_ORDER.indexOf(first.encoding) : -1
+  const alternatives = guess < 0 ? [] : DETECTION_ORDER.slice(guess + 1)
+  let start = first
+  for (;;) {
+    try {
+      return await readPass(api, start, first, onProgress, keepGoing)
+    } catch (error) {
+      if (!(error instanceof LargeDecodeError)) throw error
+      const next = alternatives.shift()
+      if (!next) throw error
+      if (!keepGoing()) return null
+      onProgress(0)
+      start = await api.largeOpen(path, next)
+    }
+  }
+}
+
+// Each pass owns its decoder, partial line and EOL counts. Release the failed
+// pass before opening another, including when a character straddles two chunks.
+async function readPass(
+  api: Reader,
+  start: ReadStart,
+  first: ReadStart,
+  onProgress: (fraction: number) => void,
+  keepGoing: () => boolean
+): Promise<LoadedLarge | null> {
   let read = 0
   try {
-    const decoder = new TextDecoder(DECODER_LABELS[start.encoding] ?? start.encoding)
+    if (start.version.stamp !== first.version.stamp || start.size !== first.size) {
+      throw new Error('ECONFLICT')
+    }
+    const decoder = new TextDecoder(DECODER_LABELS[start.encoding] ?? start.encoding, { fatal: true })
     const eol = new EolNormalizer()
     const lines = ['']
     let lastReport = performance.now()
@@ -48,7 +93,13 @@ export async function loadLargeDoc(
       read += bytes.byteLength
       // A block can end inside a character, a CRLF, or a line. Only actual
       // line breaks start a new CodeMirror line, including a final empty one.
-      const text = decoder.decode(bytes, { stream: read < start.size })
+      let text: string
+      try {
+        text = decoder.decode(bytes, { stream: read < start.size })
+      } catch (error) {
+        if (error instanceof TypeError) throw new LargeDecodeError(start.encoding)
+        throw error
+      }
       const parts = eol.push(text).split('\n')
       lines[lines.length - 1] += parts[0]
       for (let i = 1; i < parts.length; i++) lines.push(parts[i])
@@ -61,7 +112,7 @@ export async function loadLargeDoc(
     }
     if (eol.end()) lines.push('')
     onProgress(1)
-    return { doc: Text.of(lines), encoding: start.encoding, eol: eol.eol }
+    return { doc: Text.of(lines), version: start.version, encoding: start.encoding, eol: eol.eol }
   } finally {
     // The native reader releases the session on its final chunk.
     if (!read || read < start.size) await api.largeClose(start.id)
@@ -71,9 +122,9 @@ export async function loadLargeDoc(
 const WRITE_CHUNK = 4 * 1024 * 1024
 
 /** Write a document to disk in chunks (encoding / line endings applied by the main process). */
-export async function saveLargeDoc(doc: Text, path: string, encoding: TextEncoding, eol: LineEnding): Promise<{ mtime: number }> {
+export async function saveLargeDoc(doc: Text, path: string, options: WriteOptions): Promise<WriteResult> {
   const api = window.mf
-  const id = await api.largeWriteBegin(path, { encoding, eol })
+  const id = await api.largeWriteBegin(path, options)
   try {
     let batch: string[] = []
     let size = 0

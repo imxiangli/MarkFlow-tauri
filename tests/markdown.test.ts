@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { renderMarkdown, slugify, validateLink } from '../src/renderer/src/markdown/md.ts'
 import { ensureKatex } from '../src/renderer/src/markdown/katexLazy.ts'
-import { preloadHighlightLanguages } from '../src/renderer/src/markdown/highlight.ts'
+import { extractHeadings } from '../src/shared/headings.ts'
 
 await ensureKatex()
-await preloadHighlightLanguages()
+
 import { toggleTaskInSource } from '../src/renderer/src/editor/commands.ts'
 import { appendBlock, blockRange, replaceLines } from '../src/renderer/src/lib/blocks.ts'
 
@@ -119,4 +119,24 @@ test('block ranges, replacement and append', () => {
   assert.equal(replaceLines(src, { start: 0, end: 1 }, ''), 'para one\n[^1]: note\n\n\n- x\n- y\n\n')
   assert.equal(appendBlock('# A\n\n', '## B'), '# A\n\n## B\n')
   assert.equal(appendBlock('', 'first'), 'first\n')
+})
+
+test('first and subsequent renders highlight common names and aliases synchronously', () => {
+  for (const lang of ['javascript', 'js', 'typescript', 'ts', 'python', 'py']) {
+    for (const name of ['initial', 'edited']) {
+      const code = lang.startsWith('py') ? 'def ' + name + '(): pass' : 'const ' + name + ' = 1'
+      const out = html('~~~' + lang + '\n' + code + '\n~~~')
+      assert.match(out, /hljs-keyword/)
+      assert.ok(out.includes(name))
+    }
+  }
+  assert.match(html('~~~unknown-xyz\n<a>\n~~~'), /&lt;a&gt;/)
+})
+
+test('project scan and document headings share fence, metadata and setext examples', () => {
+  const text = '---\n# yaml\n---\n# **A** [B](url) ###\n~~~\n# code\n~~~\n\n`标题`\n---'
+  assert.deepEqual(extractHeadings(text), [
+    { line: 3, level: 1, text: 'A B' },
+    { line: 8, level: 2, text: '标题' }
+  ])
 })

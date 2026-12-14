@@ -1,3 +1,4 @@
+import { copyText } from '@/lib/clipboard'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalPosition } from '@tauri-apps/api/dpi'
@@ -40,7 +41,7 @@ function TabItem({ tab, active, onDragStart, onDrop }: { tab: Tab; active: boole
             }
           ]
         : []),
-      { label: t('ctx.copyPath'), disabled: !tab.path, onClick: () => tab.path && window.mf.copyText(tab.path) },
+      { label: t('ctx.copyPath'), disabled: !tab.path, onClick: () => tab.path && void copyText(tab.path) },
       {
         label: t(platform === 'darwin' ? 'ctx.reveal.darwin' : platform === 'win32' ? 'ctx.reveal.win32' : 'ctx.reveal.linux'),
         disabled: !tab.path,

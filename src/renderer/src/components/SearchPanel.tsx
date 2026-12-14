@@ -15,6 +15,7 @@ export function SearchPanel() {
   const [query, setQuery] = useState('')
   const [opts, setOpts] = useState({ caseSensitive: false, wholeWord: false, regex: false })
   const [results, setResults] = useState<SearchFileResult[] | null>(null)
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const seq = useRef(0)
@@ -41,11 +42,11 @@ export function SearchPanel() {
   }, [])
 
   useEffect(() => {
-    if (!root || !query.trim()) {
-      setResults(null)
-      return
-    }
     const id = ++seq.current
+    setResults(null)
+    setError('')
+    setBusy(false)
+    if (!root || !query.trim()) return
     const timer = setTimeout(async () => {
       setBusy(true)
       try {
@@ -55,11 +56,13 @@ export function SearchPanel() {
           showHiddenFiles: settings.showHiddenFiles
         })
         if (id === seq.current) setResults(r)
+      } catch (err) {
+        if (id === seq.current) setError(String(err))
       } finally {
         if (id === seq.current) setBusy(false)
       }
     }, 250)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); seq.current++ }
   }, [root, query, opts, settings.showAllFiles, settings.showHiddenFiles])
 
   if (!root) return <div className="sidebar-empty">{t('search.noFolder')}</div>
@@ -89,6 +92,7 @@ export function SearchPanel() {
           </button>
         </div>
       </div>
+      {error && <div role="alert" style={{ padding: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{error}</div>}
       <div className="search-summary">
         {busy
           ? t('search.searching')

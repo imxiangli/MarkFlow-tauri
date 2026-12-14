@@ -1,3 +1,4 @@
+import { copyText } from '@/lib/clipboard'
 import { memo, useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-react'
@@ -92,8 +93,8 @@ function useEntryMenu() {
         label: t(platform === 'darwin' ? 'ctx.reveal.darwin' : platform === 'win32' ? 'ctx.reveal.win32' : 'ctx.reveal.linux'),
         onClick: () => window.mf.showItemInFolder(target.path)
       },
-      { label: t('ctx.copyPath'), onClick: () => window.mf.copyText(target.path) },
-      { label: t('ctx.copyRelativePath'), onClick: () => window.mf.copyText(relative(root, target.path)) }
+      { label: t('ctx.copyPath'), onClick: () => void copyText(target.path) },
+      { label: t('ctx.copyRelativePath'), onClick: () => void copyText(relative(root, target.path)) }
     )
     if (node?.type === 'file') {
       items.push({ label: t('ctx.openDefault'), onClick: () => void window.mf.openPath(node.path) })

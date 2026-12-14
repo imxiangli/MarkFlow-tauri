@@ -1,38 +1,35 @@
 import { TriangleAlert } from 'lucide-react'
-import { closeTab, keepMine, reloadTab, saveTab } from '@/actions'
+import { closeTab, reloadTab, saveTab } from '@/actions'
 import { useT } from '@/lib/i18n'
-import { activeTab, updateTab, useStore } from '@/store'
+import { activeTab, useStore } from '@/store'
 
 export function Banner() {
   const t = useT()
   const tab = useStore((s) => activeTab(s))
+  const autoSave = useStore((s) => s.settings.autoSave)
   if (!tab || (!tab.externalChange && !tab.deleted)) return null
   return (
     <div className="banner">
       <TriangleAlert size={15} />
-      <span>{tab.deleted ? t('banner.deleted') : t('banner.changed')}</span>
+      <span>
+        {tab.deleted ? t('banner.deleted') : t('banner.changed')}
+        {autoSave && ' ' + t('banner.autoSavePaused')}
+      </span>
       <span className="banner-spacer" />
+      <button className="btn small primary" onClick={() => void saveTab(tab.id, { saveAs: true })}>
+        {t('menu.saveAs')}
+      </button>
+      <button className="btn small" onClick={() => void saveTab(tab.id)}>
+        {t(tab.deleted ? 'common.recreate' : 'common.keepMine')}
+      </button>
       {tab.deleted ? (
-        <>
-          <button className="btn small" onClick={() => void saveTab(tab.id)}>
-            {t('common.save')}
-          </button>
-          <button className="btn small" onClick={() => void closeTab(tab.id, true)}>
-            {t('common.close')}
-          </button>
-          <button className="btn small" onClick={() => updateTab(tab.id, { deleted: false })}>
-            {t('common.keepMine')}
-          </button>
-        </>
+        <button className="btn small" onClick={() => void closeTab(tab.id)}>
+          {t('common.close')}
+        </button>
       ) : (
-        <>
-          <button className="btn small primary" onClick={() => void reloadTab(tab.id)}>
-            {t('common.reload')}
-          </button>
-          <button className="btn small" onClick={() => keepMine(tab.id)}>
-            {t('common.keepMine')}
-          </button>
-        </>
+        <button className="btn small" onClick={() => void reloadTab(tab.id)}>
+          {t('common.reload')}
+        </button>
       )}
     </div>
   )

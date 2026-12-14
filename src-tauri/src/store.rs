@@ -3,10 +3,9 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub language: String,
     pub theme: String,
@@ -26,6 +25,7 @@ pub struct Settings {
     pub open_parent_folder: bool,
     pub restore_session: bool,
     pub image_folder: String,
+    #[serde(rename = "enablePlantUML", alias = "enablePlantuml")]
     pub enable_plantuml: bool,
     pub plantuml_server: String,
     pub sidebar_width: f64,
@@ -94,6 +94,10 @@ pub struct WindowState {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct StoreData {
+    #[serde(default)]
+    imported: bool,
+    #[serde(default)]
+    imported_session: Option<SessionState>,
     settings: Settings,
     recent: Vec<RecentItem>,
     session: Option<SessionState>,
@@ -118,6 +122,8 @@ impl Store {
 
     fn load(file: &PathBuf) -> StoreData {
         let fallback = StoreData {
+            imported: false,
+            imported_session: None,
             settings: Settings::default(),
             recent: vec![],
             session: None,
@@ -143,7 +149,9 @@ impl Store {
             .get("recent")
             .and_then(|r| serde_json::from_value(r.clone()).ok())
             .unwrap_or_default();
-        let session = v.get("session").and_then(|s| serde_json::from_value(s.clone()).ok());
+        let session = v
+            .get("session")
+            .and_then(|s| serde_json::from_value(s.clone()).ok());
         let window_state = v
             .get("windowState")
             .and_then(|w| serde_json::from_value(w.clone()).ok())
@@ -154,7 +162,15 @@ impl Store {
                 height: 820.0,
                 maximized: false,
             });
+        // Keep the imported session separate until restart so closing the
+        // settings window cannot overwrite it with the current tab list.
+        let imported: Option<SessionState> = v
+            .get("imported_session")
+            .and_then(|s| serde_json::from_value(s.clone()).ok());
+        let session = merge_sessions(session, imported);
         StoreData {
+            imported: v["imported"].as_bool().unwrap_or(false),
+            imported_session: None,
             settings,
             recent,
             session,
@@ -162,14 +178,18 @@ impl Store {
         }
     }
 
-    pub fn flush(&self) {
+    // Serialize the current state and replace the file under one lock. An old
+    // background snapshot must never overwrite a later change during exit.
+    pub fn flush(&self) -> std::io::Result<()> {
         let data = self.data.lock().unwrap();
-        let tmp = self.file.with_extension("json.tmp");
-        if let Ok(body) = serde_json::to_string_pretty(&*data) {
-            if fs::write(&tmp, body).is_ok() {
-                let _ = fs::rename(&tmp, &self.file);
-            }
-        }
+        self.write(&data)
+    }
+
+    fn write(&self, data: &StoreData) -> std::io::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(self.file.parent().unwrap())?;
+        serde_json::to_writer_pretty(&mut tmp, data)?;
+        tmp.persist(&self.file)?;
+        Ok(())
     }
 
     pub fn settings(&self) -> Settings {
@@ -189,7 +209,7 @@ impl Store {
         data.settings = serde_json::from_value(current).unwrap_or_default();
         let next = data.settings.clone();
         drop(data);
-        self.schedule_save();
+        self.save();
         next
     }
 
@@ -211,7 +231,7 @@ impl Store {
         data.recent.truncate(MAX_RECENT);
         let out = data.recent.clone();
         drop(data);
-        self.schedule_save();
+        self.save();
         out
     }
 
@@ -219,7 +239,7 @@ impl Store {
         let mut data = self.data.lock().unwrap();
         data.recent.clear();
         drop(data);
-        self.schedule_save();
+        self.save();
         vec![]
     }
 
@@ -229,7 +249,7 @@ impl Store {
 
     pub fn set_session(&self, session: SessionState) {
         self.data.lock().unwrap().session = Some(session);
-        self.schedule_save();
+        self.save();
     }
 
     pub fn window_state(&self) -> WindowState {
@@ -238,22 +258,32 @@ impl Store {
 
     pub fn set_window_state(&self, ws: WindowState) {
         self.data.lock().unwrap().window_state = ws;
-        self.schedule_save();
+        self.save();
     }
 
-    fn schedule_save(&self) {
-        let file = self.file.clone();
-        let data = self.data.lock().unwrap();
-        let snapshot = serde_json::to_value(&*data).ok();
-        drop(data);
-        if let Some(snapshot) = snapshot {
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
-                let tmp = file.with_extension("json.tmp");
-                if fs::write(&tmp, serde_json::to_string_pretty(&snapshot).unwrap_or_default()).is_ok() {
-                    let _ = fs::rename(&tmp, &file);
-                }
-            });
+    fn save(&self) {
+        if let Err(e) = self.flush() {
+            eprintln!("Cannot persist preferences: {e}");
         }
     }
 }
+
+#[test]
+fn immediate_restart_keeps_latest_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().into());
+    store.set_settings(serde_json::json!({"editorFontSize":22}));
+    store.add_recent("a.md", "file");
+    store.set_session(SessionState {
+        root: None,
+        files: vec!["a.md".into()],
+        active: Some("a.md".into()),
+    });
+    let reopened = Store::new(dir.path().into());
+    assert_eq!(reopened.settings().editor_font_size, 22.);
+    assert_eq!(reopened.recent()[0].path, "a.md");
+    assert_eq!(reopened.session().unwrap().active.as_deref(), Some("a.md"));
+}
+
+mod migration;
+use migration::merge_sessions;

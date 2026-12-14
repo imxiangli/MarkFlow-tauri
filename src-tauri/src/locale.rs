@@ -11,7 +11,7 @@ static COMMANDS: OnceLock<Vec<CommandDef>> = OnceLock::new();
 pub struct CommandDef {
     pub id: String,
     pub label: String,
-    #[serde(default)]
+    #[serde(default, rename = "labelVars")]
     pub label_vars: Option<HashMap<String, serde_json::Value>>,
     pub mac: Option<String>,
     pub other: Option<String>,
@@ -134,14 +134,8 @@ pub fn cmd_label(locale: &str, id: &str, mac: bool) -> String {
     let Some(def) = cmd_def(id) else {
         return id.to_string();
     };
-    let vars = def.label_vars.as_ref().map(|m| {
-        m.iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect::<HashMap<String, Value>>()
-    });
-    let mut text = tr(locale, &def.label, vars.as_ref());
+    let mut text = tr(locale, &def.label, def.label_vars.as_ref());
     let key = key_of(id, mac);
-    let accel = to_accelerator(key);
     let hint_key = if def.native.unwrap_or(false) || key.map(is_chord).unwrap_or(false) {
         key
     } else {
@@ -155,4 +149,19 @@ pub fn cmd_label(locale: &str, id: &str, mac: bool) -> String {
         }
     }
     text
+}
+
+#[test]
+fn all_numbered_commands_are_localized() {
+    let mut count = 0;
+    for def in command_defs() {
+        if let Some(vars) = &def.label_vars {
+            count += 1;
+            for locale in ["zh-CN", "en"] {
+                let label = cmd_label(locale, &def.id, true);
+                assert!(!label.contains("{n}") && label.contains(&vars["n"].to_string()), "{label}");
+            }
+        }
+    }
+    assert_eq!(count, 24);
 }

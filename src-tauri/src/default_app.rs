@@ -85,7 +85,7 @@ pub fn get_default_editor() -> Result<Value, String> {
     }
     #[cfg(target_os = "linux")]
     {
-        return Ok(json!({ "selected": 0, "total": 0 }));
+        return linux::default_editor(None);
     }
     #[cfg(target_os = "windows")]
     {
@@ -99,7 +99,9 @@ pub fn set_default_editor(enabled: bool) -> Result<Value, String> {
         let _guard = QUEUE.lock().map_err(|e| e.to_string())?;
         return mac_default_editor(Some(enabled));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return linux::default_editor(Some(enabled));
+    #[cfg(target_os = "windows")]
     {
         let _ = enabled;
         Ok(json!({ "selected": 0, "total": 0 }))
@@ -117,18 +119,10 @@ pub async fn open_default_apps_settings(app: &AppHandle) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = app.shell().command("start").arg("ms-settings:defaultapps").spawn();
+        Command::new("explorer.exe").arg("ms-settings:defaultapps").spawn().map_err(|e|e.to_string())?;
     }
     #[cfg(target_os = "linux")]
-    {
-        let _ = app
-            .shell()
-            .command("xdg-mime")
-            .arg("default")
-            .arg("markflow.desktop")
-            .arg("text/markdown")
-            .spawn();
-    }
+    return Err("Use the desktop's Preferred Applications settings".into());
     Ok(())
 }
 
@@ -246,3 +240,5 @@ fn mac_default_editor(enabled: Option<bool>) -> Result<Value, String> {
     }
     mac_default_editor(None)
 }
+#[cfg(any(test,target_os="linux"))]
+mod linux;

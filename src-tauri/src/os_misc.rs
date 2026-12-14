@@ -6,7 +6,10 @@ pub async fn copy_image_to_clipboard(app: &AppHandle, src: &str) -> Result<(), S
     let bytes = if src.starts_with("data:") {
         let b64 = src.split(',').nth(1).unwrap_or("");
         STANDARD.decode(b64).map_err(|e| e.to_string())?
-    } else if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("mf-asset:") {
+    } else if src.starts_with("http://")
+        || src.starts_with("https://")
+        || src.starts_with("mf-asset:")
+    {
         let url = if src.starts_with("mf-asset:") {
             decode_asset_path(src)?
         } else {
@@ -34,7 +37,11 @@ pub fn decode_asset_path(url: &str) -> Result<String, String> {
     let decoded: String = path
         .split('/')
         .filter(|s| !s.is_empty())
-        .map(|seg| urlencoding::decode(seg).map(|c| c.into_owned()).unwrap_or_else(|_| seg.to_string()))
+        .map(|seg| {
+            urlencoding::decode(seg)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| seg.to_string())
+        })
         .collect::<Vec<_>>()
         .join("/");
     #[cfg(windows)]
@@ -103,9 +110,67 @@ pub async fn file_icon_data_url(path: &str) -> Result<Option<String>, String> {
         }
         return Ok(Some(format!("data:image/png;base64,{b64}")));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
-        let _ = path;
+        use std::os::windows::process::CommandExt;
+        // Keep the untrusted path out of the script source.
+        let out = std::process::Command::new("powershell.exe")
+            .creation_flags(0x08000000)
+            .env("MARKFLOW_ICON_PATH", path)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+                Add-Type -AssemblyName System.Drawing
+                $icon=[Drawing.Icon]::ExtractAssociatedIcon($env:MARKFLOW_ICON_PATH)
+                if ($icon) {
+                    $buf=New-Object IO.MemoryStream
+                    $icon.ToBitmap().Save($buf,[Drawing.Imaging.ImageFormat]::Png)
+                    [Convert]::ToBase64String($buf.ToArray())
+                }"#,
+            ])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let icon = String::from_utf8_lossy(&out.stdout);
+        return Ok((out.status.success() && !icon.trim().is_empty())
+            .then(|| format!("data:image/png;base64,{}", icon.trim())));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(out) = std::process::Command::new("xdg-mime")
+            .args(["query", "filetype", path])
+            .output()
+        else {
+            return Ok(None);
+        };
+        let name = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .replace('/', "-");
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_+.".contains(c))
+        {
+            let generic = format!(
+                "{}-x-generic",
+                name.split('-').next().unwrap_or("application")
+            );
+            for name in [name.as_str(), generic.as_str(), "application-x-generic"] {
+                for theme in ["Adwaita", "hicolor", "gnome"] {
+                    for size in [128, 64, 48, 32] {
+                        let file =
+                            format!("/usr/share/icons/{theme}/{size}x{size}/mimetypes/{name}.png");
+                        if let Ok(bytes) = std::fs::read(file) {
+                            return Ok(Some(format!(
+                                "data:image/png;base64,{}",
+                                STANDARD.encode(bytes)
+                            )));
+                        }
+                    }
+                }
+            }
+        }
         Ok(None)
     }
 }

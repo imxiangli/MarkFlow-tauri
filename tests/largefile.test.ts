@@ -17,7 +17,7 @@ import {
   writeLargeChunk
 } from '../src/main/largefile.ts'
 import type { TextEncoding } from '../src/shared/types.ts'
-import { loadLargeDoc } from '../src/renderer/src/lib/largeFile.ts'
+import { LargeDecodeError, loadLargeDoc } from '../src/renderer/src/lib/largeFile.ts'
 
 const iconv = createRequire(import.meta.url)('iconv-lite')
 
@@ -145,8 +145,9 @@ test('Tauri byte chunks preserve real SQL lines, empty lines, final newline and 
   for (const [text, encoding, block] of cases) {
     const bytes = encoding === 'utf8bom' ? Buffer.from('\ufeff' + text) : iconv.encode(text, encoding)
     let offset = 0
+    const version = { stamp: 'opened', hash: null }
     const api = {
-      largeOpen: async () => ({ id: 'test', size: bytes.length, encoding }),
+      largeOpen: async () => ({ id: 'test', size: bytes.length, encoding, version }),
       largeRead: async () => {
         const part = bytes.subarray(offset, offset + block)
         offset += part.length
@@ -157,6 +158,7 @@ test('Tauri byte chunks preserve real SQL lines, empty lines, final newline and 
     const result = await loadLargeDoc('dump.sql', undefined, () => {}, () => true, api)
     const expected = text.replace(/\r\n?/g, '\n')
     assert.ok(result)
+    assert.deepEqual(result.version, version)
     assert.equal(result.doc.lines, expected.split('\n').length)
     assert.equal(result.doc.toString(), expected)
     assert.equal(result.eol, text.includes('\r\n') ? 'crlf' : 'lf')
@@ -166,11 +168,120 @@ test('Tauri byte chunks preserve real SQL lines, empty lines, final newline and 
 test('a cancelled or failed Tauri read releases its session', async () => {
   const closed: string[] = []
   const api = {
-    largeOpen: async () => ({ id: 'session', size: 10, encoding: 'utf8' as const }),
+    largeOpen: async () => ({ id: 'session', size: 10, encoding: 'utf8' as const, version: { stamp: 'opened', hash: null } }),
     largeRead: async () => { throw new Error('read failed') },
     largeClose: async (id: string) => { closed.push(id) }
   }
   assert.equal(await loadLargeDoc('a.sql', undefined, () => {}, () => false, api), null)
   await assert.rejects(loadLargeDoc('a.sql', undefined, () => {}, () => true, api), /read failed/)
   assert.deepEqual(closed, ['session', 'session'])
+})
+
+// Simulate the Tauri reader, which closes a session on delivery of its last byte.
+function byteReader(bytes: Buffer, block: number, guess: TextEncoding = 'utf8') {
+  const opens: TextEncoding[] = []
+  const active = new Map<string, number>()
+  const version = { stamp: 'original', hash: null }
+  const api = {
+    largeOpen: async (_path: string, encoding?: TextEncoding) => {
+      assert.equal(active.size, 0, 'release the previous reader before restarting')
+      opens.push(encoding ?? guess)
+      const id = String(opens.length)
+      active.set(id, 0)
+      return { id, size: bytes.length, encoding: encoding ?? guess, version }
+    },
+    largeRead: async (id: string) => {
+      const offset = active.get(id)
+      assert.ok(offset !== undefined)
+      const part = bytes.subarray(offset, offset + block)
+      if (offset + part.length === bytes.length) active.delete(id)
+      else active.set(id, offset + part.length)
+      return Uint8Array.from(part).buffer
+    },
+    largeClose: async (id: string) => { active.delete(id) }
+  }
+  return { api, opens, active, version }
+}
+
+test('Tauri restarts from byte zero for GBK after 17 MiB of ASCII', async () => {
+  const prefix = ('a'.repeat(1022) + '\r\n').repeat(17 * 1024)
+  const tail = '中文测试，最后一行！\r\n'
+  const bytes = Buffer.concat([Buffer.from(prefix), iconv.encode(tail, 'gbk')])
+  const { api, opens, active, version } = byteReader(bytes, 4 * 1024 * 1024)
+  const progress: number[] = []
+  const result = await loadLargeDoc('late.txt', undefined, (n) => progress.push(n), () => true, api)
+  assert.deepEqual(opens, ['utf8', 'gb18030'])
+  assert.equal(active.size, 0)
+  assert.ok(result)
+  assert.equal(result.encoding, 'gb18030')
+  assert.deepEqual(result.version, version)
+  assert.equal(result.eol, 'crlf')
+  assert.equal(result.doc.lines, 17 * 1024 + 2)
+  assert.ok(result.doc.toString() === (prefix + tail).replaceAll('\r\n', '\n'))
+  assert.equal(progress.at(-1), 1)
+})
+
+test('Tauri retries a split GBK character and resets partial lines and CRLF state', async () => {
+  const text = 'a\r\nb\r\n中文\r\n\r\n末行'
+  // The first byte of 中 (D6) can also begin a UTF-8 character.
+  const { api, opens, active } = byteReader(iconv.encode(text, 'gbk'), 7)
+  const result = await loadLargeDoc('split.txt', undefined, () => {}, () => true, api)
+  assert.equal(result?.doc.toString(), text.replaceAll('\r\n', '\n'))
+  assert.equal(result?.eol, 'crlf')
+  assert.deepEqual(opens, ['utf8', 'gb18030'])
+  assert.equal(active.size, 0)
+})
+
+test('Tauri keeps a literal U+FFFD and valid UTF-8 characters split between chunks', async () => {
+  const text = '中文🙂\uFFFD\n'
+  const { api, opens } = byteReader(Buffer.from(text), 1)
+  const result = await loadLargeDoc('valid.txt', undefined, () => {}, () => true, api)
+  assert.equal(result?.doc.toString(), text)
+  assert.deepEqual(opens, ['utf8'])
+})
+
+test('Tauri respects a forced encoding and a BOM instead of switching on invalid bytes', async () => {
+  for (const encoding of ['utf8', 'utf8bom'] as const) {
+    const bom = encoding === 'utf8bom' ? Buffer.from('\ufeff') : Buffer.alloc(0)
+    const data = Buffer.concat([bom, iconv.encode('中文数据', 'gbk')])
+    const { api, opens, active } = byteReader(data, 3, encoding)
+    const forced = encoding === 'utf8' ? encoding : undefined
+    await assert.rejects(loadLargeDoc('explicit', forced, () => {}, () => true, api), LargeDecodeError)
+    assert.deepEqual(opens, [encoding])
+    assert.equal(active.size, 0)
+  }
+})
+
+test('Tauri discards both passes if the file changes before reopening', async () => {
+  const { api, opens, active } = byteReader(iconv.encode('中文数据', 'gbk'), 2)
+  const open = api.largeOpen
+  api.largeOpen = async (path, encoding) => {
+    const start = await open(path, encoding)
+    return encoding ? { ...start, version: { stamp: 'replacement', hash: null } } : start
+  }
+  await assert.rejects(loadLargeDoc('changed', undefined, () => {}, () => true, api), /ECONFLICT/)
+  assert.deepEqual(opens, ['utf8', 'gb18030'])
+  assert.equal(active.size, 0)
+})
+
+test('Tauri closes an early failed pass and can cancel before opening another', async () => {
+  const { api, opens, active } = byteReader(iconv.encode('中文数据', 'gbk'), 2)
+  let alive = true
+  const close = api.largeClose
+  api.largeClose = async (id) => {
+    await close(id)
+    alive = false
+  }
+  assert.equal(await loadLargeDoc('closed', undefined, () => {}, () => alive, api), null)
+  assert.deepEqual(opens, ['utf8'])
+  assert.equal(active.size, 0)
+})
+
+test('Tauri treats an incomplete last character as an error only at EOF', async () => {
+  const { api, opens, active } = byteReader(Buffer.from([0x61, 0x62, 0xe9]), 1)
+  const result = await loadLargeDoc('latin.txt', undefined, () => {}, () => true, api)
+  assert.equal(result?.encoding, 'windows-1252')
+  assert.equal(result?.doc.toString(), 'abé')
+  assert.equal(new Set(opens).size, opens.length)
+  assert.equal(active.size, 0)
 })

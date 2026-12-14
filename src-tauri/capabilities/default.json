@@ -19,8 +19,8 @@
     "dialog:default",
     "shell:default",
     "opener:default",
-    "clipboard-manager:default",
-    "process:default",
-    "updater:default"
+    "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-write-text",
+    "process:default"
   ]
 }

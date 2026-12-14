@@ -1,7 +1,7 @@
 import { resolveLocale } from '@shared/i18n'
 import { COMMAND_MAP } from '@shared/keybindings'
 import { ENCODING_LABELS, extOf, isBinaryFile, isImageFile, isMarkdownFile } from '@shared/constants'
-import type { BackupEntry, FileData, LineEnding, MenuCommand, ScanOptions, Settings, TextEncoding, TreeNode, ViewMode } from '@shared/types'
+import type { BackupEntry, FileData, LineEnding, MenuCommand, ScanOptions, Settings, TextEncoding, TreeNode, ViewMode, WriteResult } from '@shared/types'
 import { EditorView } from '@codemirror/view'
 import { redo, undo } from '@codemirror/commands'
 import { editorBridge } from '@/editor/bridge'
@@ -12,7 +12,7 @@ import { detectContentType } from '@/editor/contentType'
 import { bookmarkLines, gotoBookmark, openReplace, toggleBookmark, toggleSearchOption, seedFindFromSelection } from '@/editor/sublime'
 import { jumpBack, jumpForward, recordJump, setLocationProvider, type NavLocation } from '@/lib/navHistory'
 import { previewTopLine } from '@/lib/scrollSync'
-import { largeDocs, loadLargeDoc, saveLargeDoc } from '@/lib/largeFile'
+import { LargeDecodeError, largeDocs, loadLargeDoc, saveLargeDoc } from '@/lib/largeFile'
 import { canStash, discardBackups, settleBackups, stashBackups } from '@/lib/backup'
 import { hashString } from '@/lib/hash'
 import { t } from '@/lib/i18n'
@@ -57,10 +57,12 @@ export function kindForPath(path: string): TabKind {
 function fromFile(data: FileData): Partial<Tab> {
   if (data.binary) return { mtime: data.mtime, size: data.size, tooLarge: data.tooLarge }
   // Large text streams in afterwards (startLargeLoad); the store never holds a copy of it.
-  if ('large' in data) return { mtime: data.mtime, size: data.size, large: true, content: '', saved: '', dirty: false }
+  if ('large' in data) return { mtime: data.mtime, size: data.size, version: data.version, large: true, content: '', saved: '', dirty: false }
   return {
     content: data.content,
     saved: data.content,
+    version: data.version,
+    large: false,
     mtime: data.mtime,
     size: data.size,
     encoding: data.encoding,
@@ -74,10 +76,10 @@ function scanOptions(settings: Settings = getState().settings): ScanOptions {
 }
 
 export function syncWatchedFiles(): void {
-  const paths = getState()
-    .tabs.map((t) => t.path)
-    .filter((p): p is string => !!p)
-  api.watchFiles(paths)
+  const files = getState().tabs.flatMap((tab) =>
+    tab.path && isEditable(tab) ? [{ path: tab.path, stamp: tab.deleted ? undefined : tab.version?.stamp }] : []
+  )
+  api.watchFiles(files)
 }
 
 /* ------------------------------------------------------------------ */
@@ -173,8 +175,16 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Ta
 /* Large files                                                         */
 /* ------------------------------------------------------------------ */
 
-/** Large tabs being written: their own save shows up as a file change and must be ignored. */
-const savingLarge = new Set<string>()
+// Replay notifications received during a write or streaming read. Ignoring
+// events for a fixed time after a save also hides real external changes.
+const saving = new Set<string>()
+const pendingChanges = new Set<string>()
+
+function checkPendingChange(id: string): void {
+  if (!pendingChanges.delete(id)) return
+  const tab = getState().tabs.find((x) => x.id === id)
+  if (tab?.path) void handleFileChanged(tab.path, 'change')
+}
 
 /**
  * Stream a large file into its tab (first open, reload, reopen with another encoding). The tab
@@ -189,7 +199,13 @@ async function startLargeLoad(tabId: string, path: string, encoding?: TextEncodi
     largeDocs.set(tabId, result.doc)
     updateTab(tabId, {
       loading: undefined,
+      version: result.version,
+      large: true,
+      content: '',
+      saved: '',
+      deleted: false,
       encoding: result.encoding,
+      encodingExplicit: encoding !== undefined,
       eol: result.eol,
       savedEol: result.eol,
       dirty: false,
@@ -199,13 +215,21 @@ async function startLargeLoad(tabId: string, path: string, encoding?: TextEncodi
     if (tab) editorBridge.resetTab(tab)
     return true
   } catch (e) {
-    toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
     if (alive()) {
+      if (e instanceof LargeDecodeError) {
+        toast(t('toast.decodeFailed', { name: basename(path), encoding: ENCODING_LABELS[e.encoding] }), 'error')
+      } else if (errMsg(e) === 'ECONFLICT') {
+        toast(t('toast.changedWhileReading', { name: basename(path) }), 'error')
+      } else {
+        toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
+      }
       // Nothing usable was loaded on a first open; a failed reload keeps the old text.
       if (editorBridge.getDoc(tabId) || largeDocs.has(tabId)) updateTab(tabId, { loading: undefined })
       else void closeTab(tabId, true)
     }
     return false
+  } finally {
+    checkPendingChange(tabId)
   }
 }
 
@@ -219,7 +243,6 @@ export async function openFolder(root: string, opts: { quiet?: boolean } = {}): 
       sidebarVisible: opts.quiet ? s.sidebarVisible : true,
       sidebarPanel: opts.quiet ? s.sidebarPanel : 'files'
     }))
-    syncWatchedFiles()
   } catch (e) {
     toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
   }
@@ -228,10 +251,18 @@ export async function openFolder(root: string, opts: { quiet?: boolean } = {}): 
 export async function closeFolder(): Promise<void> {
   await api.closeWorkspace()
   setState({ root: null, tree: null, expanded: {} })
-  syncWatchedFiles()
 }
 
 export async function openPaths(paths: string[]): Promise<void> {
+  try {
+    await api.forwardOpenPaths(paths)
+  } catch (e) {
+    toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
+  }
+}
+
+/** Only consume paths already assigned to this window by the native router. */
+export async function openPathsHere(paths: string[]): Promise<void> {
   const folders: string[] = []
   const files: string[] = []
   for (const p of paths) {
@@ -248,12 +279,12 @@ export async function openPaths(paths: string[]): Promise<void> {
 export async function showOpenFile(): Promise<void> {
   const s = getState()
   const paths = await api.showOpenFile(s.root ?? undefined)
-  if (paths) for (const p of paths) await openFile(p)
+  if (paths?.length) await openPaths(paths)
 }
 
 export async function showOpenFolder(): Promise<void> {
   const p = await api.showOpenFolder()
-  if (p) await openFolder(p)
+  if (p) await openPaths([p])
 }
 
 let untitledSeq = 0
@@ -326,19 +357,23 @@ function scheduleAutoSave(id: string): void {
     window.setTimeout(() => {
       autoSaveTimers.delete(id)
       const cur = getState().tabs.find((x) => x.id === id)
-      if (cur && isDirty(cur) && !cur.externalChange) void saveTab(id, { quiet: true })
+      if (getState().settings.autoSave && cur && isDirty(cur) && !cur.externalChange && !cur.deleted) {
+        void saveTab(id, { quiet: true, auto: true })
+      }
     }, 1000)
   )
 }
 
-export async function saveTab(id: string, opts: { saveAs?: boolean; quiet?: boolean; encoding?: TextEncoding } = {}): Promise<boolean> {
+export async function saveTab(id: string, opts: { saveAs?: boolean; quiet?: boolean; auto?: boolean; encoding?: TextEncoding } = {}): Promise<boolean> {
   flushPendingEdits()
   const tab = getState().tabs.find((x) => x.id === id)
-  if (!tab || !isEditable(tab) || tab.loading !== undefined) return false
+  if (!tab || !isEditable(tab) || tab.loading !== undefined || saving.has(id)) return false
+  if (opts.auto && (!tab.path || tab.externalChange || tab.deleted)) return false
   // Large files are written line by line from the editor's document, never as one string.
   const doc = tab.large ? (editorBridge.getDoc(id) ?? largeDocs.get(id) ?? null) : null
   if (tab.large && !doc) return false
   const content = tab.large ? '' : (editorBridge.getContent(id) ?? tab.content)
+  const pendingAutoSave = autoSaveTimers.get(id)
   let path = tab.path
   if (!path || opts.saveAs) {
     const s = getState()
@@ -356,15 +391,34 @@ export async function saveTab(id: string, opts: { saveAs?: boolean; quiet?: bool
   let encoding = opts.encoding ?? tab.encoding ?? 'utf8'
   const eol = tab.eol ?? 'lf'
   const target = path
-  const write = (enc: TextEncoding) =>
-    doc ? saveLargeDoc(doc, target, enc, eol) : api.writeFile(target, content, { encoding: enc, eol })
-  if (doc) savingLarge.add(id)
+  const changedPath = !samePath(target, tab.path)
+  if (!changedPath && (tab.externalChange || tab.deleted)) {
+    const choice = await api.showMessageBox({
+      type: 'warning',
+      message: t(tab.deleted ? 'confirm.recreate' : 'confirm.overwrite', { name: tab.name }),
+      detail: t('confirm.saveCopyDetail'),
+      buttons: [t(tab.deleted ? 'common.recreate' : 'common.overwrite'), t('menu.saveAs'), t('common.cancel')],
+      defaultId: 1,
+      cancelId: 2
+    })
+    if (choice === 1) return saveTab(id, { ...opts, saveAs: true })
+    if (choice !== 0) return false
+  }
+  // Authorize only the disk version the user saw. A deleted file may only
+  // be recreated if nothing else has appeared at its path in the meantime.
+  const expectedVersion = changedPath ? undefined : tab.deleted ? null : tab.version
+  if (!changedPath && expectedVersion === undefined) return false
+  const write = (enc: TextEncoding) => {
+    const options = { encoding: enc, eol, expectedVersion }
+    return doc ? saveLargeDoc(doc, target, options) : api.writeFile(target, content, options)
+  }
+  saving.add(id)
   try {
-    let mtime: number
+    let result: WriteResult
     try {
-      ;({ mtime } = await write(encoding))
+      result = await write(encoding)
     } catch (e) {
-      // Characters the file's legacy encoding can't hold: offer UTF-8 instead of losing them.
+      // A legacy encoding may silently change characters even when it accepts them.
       if (!errMsg(e).startsWith('EENCODE')) throw e
       const r = await api.showMessageBox({
         type: 'warning',
@@ -374,11 +428,17 @@ export async function saveTab(id: string, opts: { saveAs?: boolean; quiet?: bool
         defaultId: 0,
         cancelId: 1
       })
-      if (r !== 0) return false
+      if (r !== 0) {
+        // Don't prompt again for the same edit. A newer edit has its own timer.
+        if (pendingAutoSave !== undefined && autoSaveTimers.get(id) === pendingAutoSave) {
+          clearTimeout(pendingAutoSave)
+          autoSaveTimers.delete(id)
+        }
+        return false
+      }
       encoding = 'utf8'
-      ;({ mtime } = await write(encoding))
+      result = await write(encoding)
     }
-    const changedPath = !samePath(path, tab.path)
     const kind = isMarkdownFile(path) ? 'markdown' : 'text'
     updateTab(id, {
       path,
@@ -389,27 +449,38 @@ export async function saveTab(id: string, opts: { saveAs?: boolean; quiet?: bool
       ...(doc
         ? // Edits made while writing keep the tab modified.
           { dirty: editorBridge.getDoc(id) !== doc }
-        : { content, saved: content }),
+        : { saved: content }),
       encoding,
+      encodingExplicit: opts.encoding !== undefined || tab.encodingExplicit,
       eol,
       savedEol: eol,
-      mtime,
+      ...result,
       externalChange: false,
       deleted: false,
       builtin: false
     })
-    if (changedPath) {
-      api.addRecent(path, 'file')
-      syncWatchedFiles()
-    }
+    if (changedPath) api.addRecent(path, 'file')
+    syncWatchedFiles()
+    // Do not let a close/quit discard edits made while saving.
+    const current = getState().tabs.find((x) => x.id === id)
+    if (current && isDirty(current)) return false
     if (!opts.quiet) toast(t('toast.saved', { name: basename(path) }), 'success', 1600)
     return true
   } catch (e) {
-    toast(t('toast.saveFailed', { msg: errMsg(e) }), 'error')
+    const message = errMsg(e)
+    if (message === 'ECONFLICT' || message === 'EDELETED') {
+      // The save overtook the native watcher. Stop this save (including
+      // Save All and quit) and let the user resolve the conflict.
+      updateTab(id, { externalChange: message === 'ECONFLICT', deleted: message === 'EDELETED' })
+      pendingChanges.add(id)
+      if (!opts.auto) activate(id)
+      return false
+    }
+    toast(t('toast.saveFailed', { msg: message }), 'error')
     return false
   } finally {
-    // The watcher reports our own write a moment later.
-    if (doc) setTimeout(() => savingLarge.delete(id), 1500)
+    saving.delete(id)
+    checkPendingChange(id)
   }
 }
 
@@ -470,7 +541,7 @@ export async function closeTabs(ids: string[]): Promise<void> {
 export async function closeActiveTab(): Promise<void> {
   const tab = activeTab()
   if (tab) await closeTab(tab.id)
-  else api.closeWindow()
+  else await handleBeforeClose()
 }
 
 export async function reopenClosedTab(): Promise<void> {
@@ -496,7 +567,7 @@ export async function handleBeforeClose(): Promise<void> {
   closing = true
   try {
     if (await prepareClose()) {
-      api.closeWindow()
+      await api.closeWindow()
       return
     }
   } catch (error) {
@@ -527,7 +598,8 @@ async function prepareClose(): Promise<boolean> {
       await discardBackups()
     }
   }
-  persistSession()
+  clearTimeout(sessionTimer)
+  await persistSession()
   await settleBackups()
   return true
 }
@@ -592,69 +664,82 @@ export async function restoreBackups(
 /* External changes                                                    */
 /* ------------------------------------------------------------------ */
 
+const checking = new Set<string>()
+
 export async function handleFileChanged(path: string, kind: 'change' | 'unlink'): Promise<void> {
   const tab = getState().tabs.find((x) => samePath(x.path, path))
   if (!tab || !isEditable(tab)) return
-  if (kind === 'unlink') {
-    // Editors that save via rename emit unlink + add; double-check before flagging.
-    setTimeout(async () => {
-      const st = await api.stat(path)
-      if (!st) updateTab(tab.id, { deleted: true })
-    }, 400)
+  const { id } = tab
+  if (saving.has(id) || checking.has(id) || tab.loading !== undefined) {
+    pendingChanges.add(id)
     return
   }
-  let data: FileData
+  checking.add(id)
   try {
-    data = await api.readFile(path, tab.encoding)
+    // A rename-based save can already have recreated an unlinked file.
+    const data = kind === 'unlink' && !(await api.stat(path)) ? null : await api.readFile(path, tab.encoding)
+    const current = getState().tabs.find((x) => x.id === id)
+    if (!current || !samePath(current.path, path)) return
+    if (saving.has(id) || current.loading !== undefined || current.version !== tab.version) {
+      pendingChanges.add(id)
+      return
+    }
+    if (!data) {
+      updateTab(id, { deleted: true, externalChange: false })
+      return
+    }
+    if (data.binary) {
+      updateTab(id, { externalChange: true, deleted: false })
+      return
+    }
+    if (!current.deleted && data.version.stamp === current.version?.stamp && data.version.hash === current.version.hash) return
+    // Inline preview edits are not in the tab store until committed.
+    if (activeTab()?.id === id) flushPendingEdits()
+    const cur = getState().tabs.find((x) => x.id === id)
+    if (!cur) return
+    if (isDirty(cur) || cur.externalChange) {
+      updateTab(id, { version: data.version, externalChange: true, deleted: false })
+      // A save can observe a file reappearing and disappearing again between
+      // two watcher checks. Align its baseline with the version now displayed.
+      syncWatchedFiles()
+    } else {
+      await applyDiskContents(cur, data)
+    }
   } catch {
-    return
+    const current = getState().tabs.find((x) => x.id === id)
+    if (current && current.version === tab.version && samePath(current.path, path) && !(await api.stat(path))) {
+      updateTab(id, { deleted: true, externalChange: false })
+    }
+  } finally {
+    checking.delete(id)
+    checkPendingChange(id)
   }
-  const cur = getState().tabs.find((x) => x.id === tab.id)
-  if (!cur || data.binary) return
-  if (cur.large) {
-    // Compared by modification time: re-reading hundreds of MB on every event isn't an option.
-    if (savingLarge.has(cur.id) || cur.loading !== undefined || Math.abs(data.mtime - cur.mtime) < 1) return
-    if (isDirty(cur)) updateTab(cur.id, { externalChange: true, deleted: false })
-    else if (cur.path) {
-      updateTab(cur.id, { mtime: data.mtime, deleted: false })
-      void startLargeLoad(cur.id, cur.path, cur.encoding)
+}
+
+async function applyDiskContents(tab: Tab, data: Exclude<FileData, { binary: true }>): Promise<void> {
+  if ('large' in data) {
+    if (await startLargeLoad(tab.id, data.path, tab.encodingExplicit ? tab.encoding : undefined)) {
+      updateTab(tab.id, { size: data.size, mtime: data.mtime })
     }
     return
   }
-  if ('large' in data) return
-  if (data.content === cur.saved) {
-    if (cur.deleted) updateTab(cur.id, { deleted: false, mtime: data.mtime })
-    return
-  }
-  if (!isDirty(cur)) {
-    editorBridge.setContent(cur.id, data.content)
-    updateTab(cur.id, { ...fromFile(data), deleted: false, externalChange: false })
-  } else {
-    updateTab(cur.id, { externalChange: true, deleted: false })
+  if (!tab.large) editorBridge.setContent(tab.id, data.content)
+  updateTab(tab.id, { ...fromFile(data), deleted: false, externalChange: false })
+  if (tab.large) {
+    largeDocs.delete(tab.id)
+    editorBridge.resetTab(getState().tabs.find((x) => x.id === tab.id)!)
   }
 }
 
 export async function reloadTab(id: string): Promise<void> {
   const tab = getState().tabs.find((x) => x.id === id)
-  if (!tab?.path) return
-  if (tab.large) {
-    const st = await api.stat(tab.path)
-    if (st) updateTab(id, { mtime: st.mtime, size: st.size, deleted: false })
-    void startLargeLoad(id, tab.path, tab.encoding)
-    return
-  }
+  if (!tab?.path || saving.has(id) || tab.loading !== undefined) return
   try {
     const data = await api.readFile(tab.path, tab.encoding)
-    if (data.binary || 'large' in data) return
-    editorBridge.setContent(id, data.content)
-    updateTab(id, { ...fromFile(data), externalChange: false, deleted: false })
+    if (!data.binary && getState().tabs.find((x) => x.id === id) === tab) await applyDiskContents(tab, data)
   } catch (e) {
     toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
   }
-}
-
-export function keepMine(id: string): void {
-  updateTab(id, { externalChange: false })
 }
 
 /* ------------------------------------------------------------------ */
@@ -664,7 +749,7 @@ export function keepMine(id: string): void {
 /** Re-read the file decoding it as `encoding` (for files whose encoding was guessed wrong). */
 export async function reopenWithEncoding(id: string, encoding: TextEncoding): Promise<void> {
   const tab = getState().tabs.find((x) => x.id === id)
-  if (!tab?.path || !isEditable(tab)) return
+  if (!tab?.path || !isEditable(tab) || tab.loading !== undefined || saving.has(id)) return
   if (isDirty(tab)) {
     const r = await api.showMessageBox({
       type: 'warning',
@@ -688,7 +773,7 @@ export async function reopenWithEncoding(id: string, encoding: TextEncoding): Pr
       return
     }
     editorBridge.setContent(id, data.content, 'reopen')
-    updateTab(id, { ...fromFile(data), externalChange: false })
+    updateTab(id, { ...fromFile(data), encodingExplicit: true, externalChange: false })
   } catch (e) {
     toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
   }
@@ -701,7 +786,7 @@ export async function openAsText(id: string): Promise<void> {
   try {
     const data = await api.readFile(tab.path, 'utf8')
     if (data.binary) return
-    updateTab(id, { ...fromFile(data), kind: isMarkdownFile(tab.path) ? 'markdown' : 'text' })
+    updateTab(id, { ...fromFile(data), encodingExplicit: true, kind: isMarkdownFile(tab.path) ? 'markdown' : 'text' })
     if ('large' in data) void startLargeLoad(id, tab.path, 'utf8')
   } catch (e) {
     toast(t('toast.openFailed', { msg: errMsg(e) }), 'error')
@@ -793,7 +878,7 @@ function detectDocumentType(id: string): void {
 
 export async function refreshTree(): Promise<void> {
   const tree = await api.refreshWorkspace(scanOptions())
-  if (tree) setState({ tree })
+  if (tree && tree.path === getState().root) setState({ tree })
 }
 
 export function toggleExpanded(path: string, value?: boolean): void {
@@ -1018,10 +1103,10 @@ export function searchInFolderFor(text: string): void {
 /* Session                                                             */
 /* ------------------------------------------------------------------ */
 
-export function persistSession(): void {
+export function persistSession(): Promise<void> {
   const s = getState()
   const active = activeTab(s)
-  api.setSession({
+  return api.setSession({
     root: s.root,
     files: s.tabs.map((x) => x.path).filter((p): p is string => !!p),
     active: active?.path ?? null
@@ -1031,7 +1116,7 @@ export function persistSession(): void {
 let sessionTimer = 0
 function schedulePersist(): void {
   clearTimeout(sessionTimer)
-  sessionTimer = window.setTimeout(persistSession, 600)
+  sessionTimer = window.setTimeout(() => void persistSession().catch(console.error), 600)
 }
 
 function documentTitle(): void {
@@ -1089,11 +1174,18 @@ async function withPreviewVisible<T>(fn: () => Promise<T>, light = false): Promi
   const restore = s.viewMode === 'edit' ? 'edit' : null
   if (restore) setViewMode('preview')
   if (light) setState({ forceLight: true })
-  await new Promise((r) => setTimeout(r, 80))
-  await previewWaiter?.()
+  let timeout = 0
   try {
+    await new Promise((r) => setTimeout(r, 80))
+    await Promise.race([
+      previewWaiter?.(),
+      new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(() => reject(new Error('Preview timed out')), 30000)
+      })
+    ])
     return await fn()
   } finally {
+    clearTimeout(timeout)
     if (light) setState({ forceLight: false })
     if (restore) setViewMode(restore)
   }
@@ -1109,23 +1201,33 @@ function largeBlocked(tab: Tab): boolean {
   return !!tab.large
 }
 
+let exportingPdf = false
 export async function exportPdf(): Promise<void> {
+  if (exportingPdf) return
   const tab = activeTab()
   if (!tab || tab.kind !== 'markdown' || largeBlocked(tab)) return
   const s = getState()
   const dir = tab.path ? dirname(tab.path) : (s.root ?? s.homeDir)
+  exportingPdf = true
   try {
     const out = await withPreviewVisible(() => api.exportPDF(join(dir, exportBaseName(tab) + '.pdf')), true)
     if (out) toast(t('toast.exported', { path: out }), 'success', 4000)
   } catch (e) {
     toast(t('toast.exportFailed', { msg: errMsg(e) }), 'error')
+  } finally {
+    exportingPdf = false
   }
 }
 
 export async function printDocument(): Promise<void> {
   const tab = activeTab()
   if (!tab || tab.kind !== 'markdown' || largeBlocked(tab)) return
-  await withPreviewVisible(() => api.print(), true)
+  if (exportingPdf) return
+  try {
+    await withPreviewVisible(() => api.print(), true)
+  } catch (e) {
+    toast(t('toast.exportFailed', { msg: errMsg(e) }), 'error')
+  }
 }
 
 export async function exportHtml(): Promise<void> {

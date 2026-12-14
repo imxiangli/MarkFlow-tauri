@@ -1,3 +1,4 @@
+import { clipboardError } from '@/lib/clipboard'
 import { Prec, type Extension } from '@codemirror/state'
 import { keymap, type EditorView, type KeyBinding } from '@codemirror/view'
 import { defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -14,8 +15,8 @@ export function editorCommand(id: MenuCommand, view: EditorView): boolean {
   if (id.startsWith('format-')) return view.state.facet(language)?.name === 'markdown' && runFormat(view, id.slice(7) as FormatCommand)
   if (id === 'paste-indent') {
     void window.mf.readClipboardText().then((text) => {
-      if (text) pasteAndIndent(view, text)
-    })
+      if (text && view.dom.isConnected) pasteAndIndent(view, text)
+    }).catch(clipboardError)
     return true
   }
   return runEditorCommand(id, view)

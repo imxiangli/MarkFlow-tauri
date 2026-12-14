@@ -1,0 +1,10 @@
+{
+  "build": {
+    "beforeBundleCommand": "node scripts/mac-file-associations.mjs"
+  },
+  "bundle": {
+    "macOS": {
+      "infoPlist": "gen/file-associations.plist"
+    }
+  }
+}

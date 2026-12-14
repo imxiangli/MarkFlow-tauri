@@ -2,7 +2,9 @@ mod app_state;
 mod backups;
 mod commands;
 mod default_app;
+mod disk;
 mod largefile;
+mod launch;
 mod locale;
 mod menu;
 #[cfg(target_os = "macos")]
@@ -21,29 +23,29 @@ mod watcher;
 mod windows;
 
 use app_state::{AppState, SharedState};
+use std::path::Path;
 use std::sync::Arc;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(launch::LaunchPaths::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let paths: Vec<String> = argv.into_iter().skip(1).filter(|a| !a.starts_with('-')).collect();
-            if !paths.is_empty() {
-                let state = app.state::<SharedState>();
-                let _ = tauri::async_runtime::block_on(windows::open_paths(app, &state, paths));
-            } else if app.webview_windows().is_empty() {
-                let state = app.state::<SharedState>();
-                let _ = tauri::async_runtime::block_on(windows::create_window(app, &state, vec![], false));
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let paths = launch::paths_from_args(argv, Path::new(&cwd));
+            if paths.is_empty() {
+                windows::reopen(app);
+            } else {
+                launch::open(app, paths);
             }
         }))
-        .register_uri_scheme_protocol("mf-asset", |ctx, request| {
+        .register_uri_scheme_protocol("mf-asset", |_ctx, request| {
             let uri = request.uri().to_string();
             let path = os_misc::decode_asset_path(&uri).unwrap_or_default();
             match std::fs::read(&path) {
@@ -63,39 +65,30 @@ pub fn run() {
         })
         .setup(|app| {
             let state = Arc::new(AppState::new(app.handle()));
-            app.manage(state.clone());
-
             let settings = state.store.settings();
-            let launch_paths: Vec<String> = std::env::args()
-                .skip(1)
-                .filter(|a| !a.starts_with('-'))
-                .collect();
-            let restore_session = launch_paths.is_empty();
+            let args = launch::paths_from_args(std::env::args(), &std::env::current_dir()?);
             let label = "main";
-            state.windows.lock().insert(
-                label.into(),
-                app_state::WindowCtx {
-                    label: label.into(),
-                    root: None,
-                    scan_options: scanner::ScanOptions {
-                        show_all_files: settings.show_all_files,
-                        show_hidden_files: settings.show_hidden_files,
-                    },
-                    tree_paths: Default::default(),
-                    watched_files: Default::default(),
-                    ready: false,
-                    pending_paths: launch_paths,
-                    restore_session,
-                    allow_close: false,
-                    watcher: None,
-                    extra_watcher: None,
-                },
-            );
+            // Register main before a concurrent second instance can route to a new window.
+            let launch_paths = {
+                let mut windows = state.windows.lock();
+                app.manage(state.clone());
+                let mut paths = app.state::<launch::LaunchPaths>().take();
+                paths.extend(args);
+                windows.insert(label.into(), app_state::WindowCtx {
+                    restore_session: paths.is_empty(),
+                    ..Default::default()
+                });
+                paths
+            };
 
+            updater_ext::initialize(app.handle());
             menu::rebuild_menu(app.handle(), &state).ok();
 
             if let Some(win) = app.get_webview_window(label) {
                 windows::show_window(&win, &state, &settings.theme);
+            }
+            if !launch_paths.is_empty() {
+                windows::open_paths(app.handle(), &state, launch_paths, None)?;
             }
 
             Ok(())
@@ -135,6 +128,7 @@ pub fn run() {
             commands::mf_list_headings,
             commands::mf_open_external,
             commands::mf_read_legal,
+            commands::mf_import_legacy,
             commands::mf_show_item_in_folder,
             commands::mf_open_path,
             commands::mf_copy_image,
@@ -166,19 +160,22 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| {
             match event {
-                #[cfg(target_os = "macos")]
                 tauri::RunEvent::ExitRequested { api, code: None, .. } => {
+                    if updater_ext::finish_if_requested(app) {
+                        api.prevent_exit();
+                        return;
+                    }
+                    #[cfg(target_os = "macos")]
                     if !*app.state::<SharedState>().quitting.lock() {
                         api.prevent_exit();
                     }
                 }
                 #[cfg(target_os = "macos")]
-                tauri::RunEvent::Reopen { .. } => {
-                    if app.webview_windows().is_empty() {
-                        let state = app.state::<SharedState>();
-                        let _ = tauri::async_runtime::block_on(windows::create_window(&app, &state, vec![], false));
-                    }
+                tauri::RunEvent::Opened { urls } => {
+                    launch::open(app, urls.into_iter().filter_map(launch::file_path).collect());
                 }
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => windows::reopen(app),
                 _ => {}
             }
         });
