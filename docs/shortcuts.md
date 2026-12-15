@@ -137,6 +137,9 @@
 | 分栏模式 | ⌥⌘3 | Ctrl+Alt+3 或 Alt+Shift+3 |
 | 切换阅读/编辑 | ⌥⌘E | Ctrl+Alt+E |
 | 专注模式 | ⌃⇧⌘F | Shift+F11 |
+| 放大 | ⌘= 或 ⇧⌘= | Ctrl+= 或 Ctrl+Shift+= |
+| 缩小 | ⌘- | Ctrl+- |
+| 实际大小 | ⌘0 | Ctrl+0 |
 
 ## 格式
 

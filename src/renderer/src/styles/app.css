@@ -2152,3 +2152,33 @@ html.mf-print-export .preview-scroll .markdown-body {
   padding-top: 6vh;
   padding-bottom: 40vh;
 }
+
+.preview-zoom-badge {
+  position: fixed;
+  right: 18px;
+  bottom: 40px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-elevated, var(--bg));
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  z-index: 20;
+  font-size: 12px;
+}
+.preview-zoom-badge button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.preview-zoom-badge button:hover { background: rgba(128, 128, 128, 0.2); }

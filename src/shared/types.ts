@@ -386,6 +386,9 @@ export type MenuCommand =
   | 'bookmark-clear'
   | 'focus-mode'
   | 'toggle-minimap'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'zoom-reset'
 
 export interface MarkFlowAPI {
   platform: Platform

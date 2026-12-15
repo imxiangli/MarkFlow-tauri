@@ -10,7 +10,7 @@ pub async fn copy_image_to_clipboard(app: &AppHandle, src: &str) -> Result<(), S
         || src.starts_with("https://")
         || src.starts_with("mf-asset:")
     {
-        let url = if src.starts_with("mf-asset:") {
+        let url = if is_asset_url(src) {
             decode_asset_path(src)?
         } else {
             return Err("Blocked URL scheme".into());
@@ -32,8 +32,17 @@ pub async fn copy_image_to_clipboard(app: &AppHandle, src: &str) -> Result<(), S
     Ok(())
 }
 
+fn is_asset_url(src: &str) -> bool {
+    src.starts_with("mf-asset:") || src.contains("//mf-asset.localhost/")
+}
+
 pub fn decode_asset_path(url: &str) -> Result<String, String> {
-    let path = url.strip_prefix("mf-asset://local").unwrap_or("");
+    let path = ["mf-asset://local", "http://mf-asset.localhost/local", "https://mf-asset.localhost/local"]
+        .iter()
+        .find_map(|p| url.strip_prefix(p))
+        .unwrap_or("");
+    // 去掉可能的查询串（如 ?v=mtime）
+    let path = path.split(['?', '#']).next().unwrap_or("");
     let decoded: String = path
         .split('/')
         .filter(|s| !s.is_empty())

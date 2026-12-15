@@ -110,5 +110,16 @@ export function isBinaryFile(name: string): boolean {
 export function toAssetUrl(absPath: string): string {
   let p = absPath.replace(/\\/g, '/')
   if (!p.startsWith('/')) p = '/' + p
-  return `${ASSET_SCHEME}://local` + p.split('/').map(encodeURIComponent).join('/')
+  return assetUrlPrefix() + p.split('/').map(encodeURIComponent).join('/')
+}
+
+/** WebView2 (Windows) serves custom schemes as http://<scheme>.localhost; elsewhere the raw scheme works. */
+export function assetUrlPrefix(): string {
+  const win = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
+  return win ? `http://${ASSET_SCHEME}.localhost/local` : `${ASSET_SCHEME}://local`
+}
+
+/** Whether a URL points at the local-asset protocol (either spelling). */
+export function isAssetUrl(src: string): boolean {
+  return src.startsWith(`${ASSET_SCHEME}://local`) || /^https?:\/\/mf-asset\.localhost\/local/i.test(src)
 }

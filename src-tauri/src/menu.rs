@@ -295,12 +295,9 @@ pub fn rebuild_menu(app: &AppHandle, state: &SharedState) -> Result<(), String> 
     }
     view.append(&themes).map_err(|e| e.to_string())?;
     sep(app, &view)?;
-    view.append(&PredefinedMenuItem::zoom_in(app, Some(&tr(locale, "menu.zoomIn", None))).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    view.append(
-        &PredefinedMenuItem::zoom_out(app, Some(&tr(locale, "menu.zoomOut", None))).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    for id in ["zoom-in", "zoom-out", "zoom-reset"] {
+        append_cmd(app, &view, id, locale, mac)?;
+    }
     sep(app, &view)?;
     view.append(
         &PredefinedMenuItem::fullscreen(app, Some(&tr(locale, "menu.fullscreen", None))).map_err(|e| e.to_string())?,

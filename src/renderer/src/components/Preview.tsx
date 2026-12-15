@@ -1,7 +1,7 @@
 import { copyText } from '@/lib/clipboard'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus } from 'lucide-react'
+import { Plus, Minus } from 'lucide-react'
 import { followLink, openWikilink, registerBlockEditFlush, registerPreviewWaiter, updateContent } from '@/actions'
 import { editorBridge } from '@/editor/bridge'
 import { toggleTaskInSource } from '@/editor/commands'
@@ -25,7 +25,7 @@ import { BlockEditor } from './BlockEditor'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { clipboardKey, copyImage, revealLabel, spliceLines, tableItems } from '@/editor/contextMenu'
 import { parseTable, tableEnd } from '@/editor/table'
-import { ASSET_SCHEME } from '@shared/constants'
+import { isAssetUrl } from '@shared/constants'
 
 /** Per tab: start lines of blocks currently shown as Markdown source. */
 const sourceToggles = new Map<string, Set<number>>()
@@ -70,10 +70,10 @@ function blockStartOf(el: HTMLElement): number {
 
 /** Local file behind a preview image URL (mf-asset://local/…), or null for remote / inline images. */
 function assetPath(src: string): string | null {
-  const prefix = `${ASSET_SCHEME}://local`
-  if (!src.startsWith(prefix)) return null
+  if (!isAssetUrl(src)) return null
   try {
-    const p = decodeURIComponent(new URL(src).pathname)
+    let p = decodeURIComponent(new URL(src).pathname)
+    if (/^https?:/i.test(src)) p = p.replace(/^\/local/, '')
     return /^\/[a-zA-Z]:/.test(p) ? p.slice(1) : p
   } catch {
     return null
@@ -619,6 +619,41 @@ export function Preview({ visible }: { visible: boolean }) {
     openContextMenu(e, items)
   }
 
+  const [zoom, setZoomState] = useState<number>(() => {
+    const v = Number(localStorage.getItem('mf-preview-zoom'))
+    return v >= 0.5 && v <= 3 ? v : 1
+  })
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  const setZoom = useCallback((v: number) => {
+    const n = Math.min(3, Math.max(0.5, Math.round(v * 100) / 100))
+    localStorage.setItem('mf-preview-zoom', String(n))
+    setZoomState(n)
+  }, [])
+
+  // Ctrl/Cmd + wheel, and the View-menu zoom commands.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onWheelZoom = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      e.preventDefault()
+      setZoom(zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1))
+    }
+    const onCmd = (e: Event) => {
+      const c = (e as CustomEvent<string>).detail
+      if (c === 'zoom-in') setZoom(zoomRef.current + 0.1)
+      else if (c === 'zoom-out') setZoom(zoomRef.current - 0.1)
+      else if (c === 'zoom-reset') setZoom(1)
+    }
+    el.addEventListener('wheel', onWheelZoom, { passive: false })
+    window.addEventListener('mf-preview-zoom', onCmd)
+    return () => {
+      el.removeEventListener('wheel', onWheelZoom)
+      window.removeEventListener('mf-preview-zoom', onCmd)
+    }
+  }, [setZoom])
+
   const width = useStore((s) => s.settings.previewWidth)
   const fontSize = useStore((s) => s.settings.previewFontSize)
   const fontFamily = useStore((s) => s.settings.previewFontFamily)
@@ -641,12 +676,26 @@ export function Preview({ visible }: { visible: boolean }) {
         className="markdown-body"
         style={{
           fontSize: `${fontSize}px`,
+          zoom: zoom === 1 ? undefined : zoom,
           fontFamily: fontFamily.trim() ? `${fontFamily}, var(--font-reading)` : undefined
         }}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
       />
+      {zoom !== 1 && (
+        <div className="preview-zoom-badge">
+          <button onClick={() => setZoom(zoom - 0.1)} title="-">
+            <Minus size={13} />
+          </button>
+          <button className="pz-val" onClick={() => setZoom(1)} title="100%">
+            {Math.round(zoom * 100)}%
+          </button>
+          <button onClick={() => setZoom(zoom + 0.1)} title="+">
+            <Plus size={13} />
+          </button>
+        </div>
+      )}
       {canEdit && !editing && (
         <div className="preview-add-wrap">
           <button className="preview-add-block" onClick={startAppend}>

@@ -1624,6 +1624,11 @@ export function runMenuCommand(cmd: MenuCommand): void {
       return setViewMode('split')
     case 'toggle-view':
       return toggleViewMode()
+    case 'zoom-in':
+    case 'zoom-out':
+    case 'zoom-reset':
+      window.dispatchEvent(new CustomEvent('mf-preview-zoom', { detail: cmd }))
+      return
     case 'toggle-minimap':
       return void updateSettings({ minimap: !getState().settings.minimap })
     case 'theme-light':

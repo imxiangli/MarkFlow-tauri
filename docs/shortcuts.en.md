@@ -137,6 +137,9 @@ Shortcuts follow the Sublime Text 4 defaults, with a few changes for Markdown ed
 | Split Mode | ⌥⌘3 | Ctrl+Alt+3 or Alt+Shift+3 |
 | Toggle Reading/Editing | ⌥⌘E | Ctrl+Alt+E |
 | Distraction Free Mode | ⌃⇧⌘F | Shift+F11 |
+| Zoom In | ⌘= or ⇧⌘= | Ctrl+= or Ctrl+Shift+= |
+| Zoom Out | ⌘- | Ctrl+- |
+| Actual Size | ⌘0 | Ctrl+0 |
 
 ## Format
 
