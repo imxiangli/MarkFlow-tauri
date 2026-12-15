@@ -4,8 +4,11 @@
  */
 import { runMenuCommand } from '@/actions'
 import { getState, setState } from '@/store'
-import { COMMAND_MAP, COMMANDS, commandForKey, displayKey, isChord, keysOf, normalizeStroke, rendererOnlyKeys, strokeFromEvent } from '@shared/keybindings'
+import { COMMAND_MAP, COMMANDS, commandForKey, displayKey, isChord, isMacPlatform, keysOf, normalizeStroke, rendererOnlyKeys, strokeFromEvent } from '@shared/keybindings'
 import type { MenuCommand } from '@shared/types'
+
+/** Plain text editing keys that inputs and CodeMirror already handle natively. */
+const NATIVE_EDIT_COMMANDS = new Set(['undo', 'redo', 'select-all'])
 
 const FIND_FIELDS = '.cm-find-panel, .findbar, .search-box'
 
@@ -16,6 +19,16 @@ function localKeys(platform: string): Map<string, MenuCommand> {
   for (const def of COMMANDS) {
     if (!def.native || def.scope !== 'global') continue
     for (const k of keysOf(def, platform)) if (!isChord(k)) map.set(normalizeStroke(k), def.id)
+  }
+  // Windows/Linux: native menu accelerators don't reliably reach the app while the webview has
+  // focus (Ctrl+S, Ctrl+N… do nothing, though the menu items work). Dispatch them here too. The
+  // keydown is preventDefault-ed, so WebView2 does not also forward it to the native menu.
+  if (!isMacPlatform(platform)) {
+    for (const def of COMMANDS) {
+      if (def.scope !== 'global' || def.native || NATIVE_EDIT_COMMANDS.has(def.id)) continue
+      const k = def.other
+      if (k && !isChord(k)) map.set(normalizeStroke(k), def.id)
+    }
   }
   return map
 }
