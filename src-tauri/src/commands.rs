@@ -352,6 +352,12 @@ pub async fn mf_trash(path: String) -> Result<(), String> {
     trash::delete(path).map_err(|e| e.to_string())
 }
 
+/// Raw bytes of a local file, used as a fallback when the image protocol is blocked.
+#[tauri::command]
+pub fn mf_read_binary(path: String) -> Result<tauri::ipc::Response, String> {
+    fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn mf_copy_file(src: String, dest: String) -> Result<(), String> {
     if let Some(parent) = Path::new(&dest).parent() {

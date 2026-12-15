@@ -3,6 +3,7 @@ import morphdom from 'morphdom'
 import { highlightMarkdown } from './highlight.ts'
 import { toAssetUrl } from '@shared/constants'
 import { dirname, fileUrlToPath, isAbsolute, join } from '@/lib/path'
+import { cachedBlobUrl } from './asset-fallback'
 import { diagramKey, getCachedDiagram, renderDiagram, type DiagramContext, type DiagramKind } from './diagrams'
 
 // data: URIs are not listed: DOMPurify still allows them on media tags (img, video, audio, source).
@@ -89,7 +90,7 @@ function decorate(frag: DocumentFragment, opts: DecorateOptions): DiagramSources
       if (!v) continue
       const abs = resolveLocalPath(v, baseDir)
       if (abs) {
-        el.setAttribute(attr, toAssetUrl(abs))
+        el.setAttribute(attr, cachedBlobUrl(abs) ?? toAssetUrl(abs))
         el.setAttribute(`data-mf-${attr}`, abs)
         el.setAttribute(`data-mf-orig-${attr}`, v)
       }

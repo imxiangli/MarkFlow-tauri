@@ -118,6 +118,7 @@ pub fn run() {
             commands::mf_trash,
             commands::mf_save_image,
             commands::mf_copy_file,
+            commands::mf_read_binary,
             commands::mf_open_workspace,
             commands::mf_refresh_workspace,
             commands::mf_close_workspace,

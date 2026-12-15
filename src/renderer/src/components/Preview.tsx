@@ -26,6 +26,7 @@ import { openContextMenu, type MenuItem } from './ContextMenu'
 import { clipboardKey, copyImage, revealLabel, spliceLines, tableItems } from '@/editor/contextMenu'
 import { parseTable, tableEnd } from '@/editor/table'
 import { isAssetUrl } from '@shared/constants'
+import { installAssetFallback } from '@/markdown/asset-fallback'
 
 /** Per tab: start lines of blocks currently shown as Markdown source. */
 const sourceToggles = new Map<string, Set<number>>()
@@ -124,6 +125,11 @@ export function Preview({ visible }: { visible: boolean }) {
   const content = tab?.kind === 'markdown' ? tab.content : ''
   const filePath = tab?.path ?? null
   editingRef.current = editing
+
+  useEffect(() => {
+    const body = bodyRef.current
+    return body ? installAssetFallback(body) : undefined
+  }, [])
 
   useEffect(() => {
     setPreviewElements(scrollRef.current, bodyRef.current)
