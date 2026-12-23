@@ -2182,3 +2182,131 @@ html.mf-print-export .preview-scroll .markdown-body {
   cursor: pointer;
 }
 .preview-zoom-badge button:hover { background: rgba(128, 128, 128, 0.2); }
+
+/* Only top-level tables can borrow the margins of the reading column. */
+@media screen {
+  html:not(.mf-print-export) .preview-scroll {
+    container-type: inline-size;
+  }
+  html:not(.mf-print-export) .preview-scroll .markdown-body > .mf-table-wrap:not([data-source-hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, max-content);
+    overflow: visible;
+  }
+  .preview-scroll .markdown-body > .mf-table-wrap > .mf-table-frame {
+    justify-self: center;
+    width: max-content;
+    min-width: 100%;
+    max-width: max(100%, 100cqw / var(--preview-zoom, 1) - 72px);
+  }
+}
+.mf-table-frame {
+  position: relative;
+}
+.mf-table-scroll {
+  overflow-x: auto;
+}
+.mf-table-scroll :is(th, td) {
+  max-width: 32em;
+}
+.mf-table-expand,
+.mf-table-dialog button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: var(--bg-elevated);
+  color: var(--md-muted);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.mf-table-expand {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms;
+}
+.markdown-body > .mf-table-wrap > .mf-table-frame > .mf-table-expand {
+  right: -28px;
+}
+.mf-table-expand::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 3h6v6m0-6-8 8M9 21H3v-6m0 6 8-8'/%3E%3C/svg%3E") center / contain;
+}
+.mf-table-frame:is(:hover, :focus-within) > .mf-table-expand {
+  opacity: 1;
+  pointer-events: auto;
+}
+.mf-table-expand:hover,
+.mf-table-dialog button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.mf-table-dialog {
+  width: calc(100% - 40px);
+  height: calc(100% - 40px);
+  max-width: none;
+  max-height: none;
+  padding: 0 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.mf-table-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.mf-table-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+.mf-table-dialog header {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 0;
+}
+.mf-table-dialog .markdown-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+}
+.mf-table-dialog .markdown-body table {
+  width: 100%;
+  table-layout: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mf-table-dialog .markdown-body :is(th, td) {
+  vertical-align: top;
+  padding: 6px clamp(8px, 0.7vw, 13px);
+  min-width: 5em;
+}
+.mf-table-dialog .markdown-body .mf-table-medium {
+  min-width: 8em;
+}
+.mf-table-dialog .markdown-body .mf-table-long {
+  min-width: 13em;
+}
+.mf-table-dialog .mf-short-value {
+  overflow-wrap: normal;
+}
+.mf-table-dialog thead {
+  position: sticky;
+  top: 0;
+}
+html.mf-print-export .mf-table-expand,
+html.mf-print-export .mf-table-dialog {
+  display: none;
+}
+@media print {
+  .mf-table-expand, .mf-table-dialog {
+    display: none;
+  }
+}

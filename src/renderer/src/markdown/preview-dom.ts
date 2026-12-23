@@ -73,6 +73,7 @@ export interface DecorateOptions {
   filePath: string | null
   root: string | null
   copyLabel: string
+  expandTableLabel: string
   diagram: DiagramContext
   /** Top-level blocks to show as Markdown source instead of rendered. */
   sourceBlocks?: SourceBlock[]
@@ -95,6 +96,23 @@ function decorate(frag: DocumentFragment, opts: DecorateOptions): DiagramSources
         el.setAttribute(`data-mf-orig-${attr}`, v)
       }
     }
+  }
+
+  // Keep the control outside the horizontal scroller and the block anchor on the wrapper.
+  for (const table of frag.querySelectorAll('.mf-table-wrap > table')) {
+    const frame = document.createElement('div')
+    frame.className = 'mf-table-frame'
+    const scroll = document.createElement('div')
+    scroll.className = 'mf-table-scroll'
+    const expand = document.createElement('button')
+    expand.type = 'button'
+    expand.className = 'mf-table-expand'
+    expand.title = opts.expandTableLabel
+    expand.setAttribute('aria-label', opts.expandTableLabel)
+    expand.setAttribute('aria-haspopup', 'dialog')
+    table.replaceWith(frame)
+    scroll.append(table)
+    frame.append(scroll, expand)
   }
 
   for (const pre of frag.querySelectorAll<HTMLElement>('pre.mf-code')) {

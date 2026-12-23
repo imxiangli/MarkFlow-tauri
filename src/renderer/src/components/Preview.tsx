@@ -1,7 +1,7 @@
 import { copyText } from '@/lib/clipboard'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Minus } from 'lucide-react'
+import { Plus, Minus, X } from 'lucide-react'
 import { followLink, openWikilink, registerBlockEditFlush, registerPreviewWaiter, updateContent } from '@/actions'
 import { editorBridge } from '@/editor/bridge'
 import { toggleTaskInSource } from '@/editor/commands'
@@ -229,6 +229,7 @@ export function Preview({ visible }: { visible: boolean }) {
           filePath,
           root,
           copyLabel: t('preview.copy'),
+          expandTableLabel: t('table.expand'),
           diagram: ctx,
           sourceBlocks,
           sourceLabels: { title: t('block.sourceLabel'), exit: t('block.rendered') }
@@ -455,10 +456,51 @@ export function Preview({ visible }: { visible: boolean }) {
     if (getState().activeHeading !== current) setState({ activeHeading: current })
   }
 
+  const tableDialog = useRef<HTMLDialogElement>(null)
+  const tableView = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    tableDialog.current?.close()
+  }, [tabId, visible, content])
+
+  const onLinkClick = (e: React.MouseEvent) => {
+    const link = (e.target as Element).closest<HTMLAnchorElement>('a')
+    if (!link) return false
+    e.preventDefault()
+    const wiki = link.getAttribute('data-wikilink')
+    const href = link.getAttribute('href')
+    if (wiki !== null) void openWikilink(wiki)
+    else if (href) void followLink(href).catch((err) => toast(String(err?.message ?? err), 'error'))
+    return true
+  }
+
   const onClick = async (e: React.MouseEvent) => {
     const target = e.target as HTMLElement
     const tabNow = activeTab()
     if (!tabNow) return
+
+    const expand = target.closest('.mf-table-expand')
+    if (expand) {
+      const table = expand.parentElement?.querySelector('.mf-table-scroll > table')
+      const view = tableView.current
+      if (table && view && tableDialog.current) {
+        // Keep the original in place for scroll sync and block editing.
+        const copy = table.cloneNode(true) as HTMLTableElement
+        copy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
+        // Let the widest cell set each column's floor without measuring the live DOM.
+        for (const cell of copy.querySelectorAll('th, td')) {
+          const value = cell.textContent?.trim() ?? ''
+          // Approximate full-width characters as two Latin characters.
+          const units = value.slice(0, 24).replace(/[^\x00-\x7f]/g, 'xx').length
+          if (units >= 24) cell.classList.add('mf-table-long')
+          else if (units > 8) cell.classList.add('mf-table-medium')
+          if (/^[a-zA-Z0-9._-]{1,16}$/.test(value)) cell.classList.add('mf-short-value')
+        }
+        view.replaceChildren(copy)
+        tableDialog.current.showModal()
+        view.scrollTo(0, 0)
+      }
+      return
+    }
 
     const exit = target.closest<HTMLElement>('[data-source-exit]')
     if (exit) {
@@ -489,18 +531,7 @@ export function Preview({ visible }: { visible: boolean }) {
       return
     }
 
-    const link = target.closest<HTMLAnchorElement>('a')
-    if (link) {
-      e.preventDefault()
-      const wiki = link.getAttribute('data-wikilink')
-      if (wiki !== null) {
-        void openWikilink(wiki)
-        return
-      }
-      const href = link.getAttribute('href')
-      if (href) void followLink(href).catch((err) => toast(String(err?.message ?? err), 'error'))
-      return
-    }
+    if (onLinkClick(e)) return
 
     // Diagrams and images open in the zoom viewer.
     const zoomTarget = target.closest('.mf-diagram-svg, img')
@@ -683,12 +714,38 @@ export function Preview({ visible }: { visible: boolean }) {
         style={{
           fontSize: `${fontSize}px`,
           zoom: zoom === 1 ? undefined : zoom,
+          ['--preview-zoom' as string]: zoom,
           fontFamily: fontFamily.trim() ? `${fontFamily}, var(--font-reading)` : undefined
         }}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
       />
+      {createPortal(
+        <dialog
+          ref={tableDialog}
+          className="mf-table-dialog"
+          aria-label={t('table.expand')}
+          onClose={() => tableView.current?.replaceChildren()}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) e.currentTarget.close()
+          }}
+        >
+          <header>
+            <button title={t('common.close')} aria-label={t('common.close')} onClick={() => tableDialog.current?.close()}>
+              <X size={18} />
+            </button>
+          </header>
+          <div
+            ref={tableView}
+            className="markdown-body"
+            tabIndex={0}
+            onClick={onLinkClick}
+            style={{ fontSize, fontFamily: fontFamily.trim() ? `${fontFamily}, var(--font-reading)` : undefined }}
+          />
+        </dialog>,
+        document.body
+      )}
       {zoom !== 1 && (
         <div className="preview-zoom-badge">
           <button onClick={() => setZoom(zoom - 0.1)} title="-">

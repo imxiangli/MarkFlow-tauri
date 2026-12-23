@@ -32,7 +32,7 @@ export function buildStandaloneHtml(title: string, outDir: string): string {
   if (!source) throw new Error('Preview is not available')
   const clone = source.cloneNode(true) as HTMLElement
   clone.removeAttribute('style')
-  clone.querySelectorAll('.mf-code-tools').forEach((el) => el.remove())
+  clone.querySelectorAll('.mf-code-tools, .mf-table-expand').forEach((el) => el.remove())
   clone.querySelectorAll('.mf-diagram-source, .mf-block-source, .mf-block-editor-host').forEach((el) => el.remove())
   clone.querySelectorAll('[data-source-hidden]').forEach((el) => el.removeAttribute('data-source-hidden'))
   clone.querySelectorAll<HTMLElement>('[data-block-start]').forEach((el) => {
