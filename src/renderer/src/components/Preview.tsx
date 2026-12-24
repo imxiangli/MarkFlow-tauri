@@ -1,5 +1,5 @@
 import { copyText } from '@/lib/clipboard'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus, Minus, X } from 'lucide-react'
 import { followLink, openWikilink, registerBlockEditFlush, registerPreviewWaiter, updateContent } from '@/actions'
@@ -21,6 +21,7 @@ import { ensureKatex, mathOrNull, needsMath } from '@/markdown/katexLazy'
 import { patchPreview, type SourceBlock } from '@/markdown/preview-dom'
 import type { DiagramContext } from '@/markdown/diagrams'
 import { activeTab, activeViewMode, getState, resolvedTheme, setState, toast, useStore } from '@/store'
+import type { TableFindScope } from './FindBar'
 import { BlockEditor } from './BlockEditor'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { clipboardKey, copyImage, revealLabel, spliceLines, tableItems } from '@/editor/contextMenu'
@@ -95,7 +96,10 @@ function caretHint(source: string, x: number, y: number): number {
   return -1
 }
 
-export function Preview({ visible }: { visible: boolean }) {
+export function Preview({ visible, onTableScope }: {
+  visible: boolean
+  onTableScope: (scope: TableFindScope | null) => void
+}) {
   const t = useT()
   const scrollRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLElement>(null)
@@ -456,11 +460,33 @@ export function Preview({ visible }: { visible: boolean }) {
     if (getState().activeHeading !== current) setState({ activeHeading: current })
   }
 
-  const tableDialog = useRef<HTMLDialogElement>(null)
+  const [expanded, setExpanded] = useState<{
+    host: HTMLElement
+    table: HTMLTableElement
+    trigger: HTMLButtonElement
+  } | null>(null)
+  const tableHeader = useRef<HTMLElement>(null)
   const tableView = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const body = tableView.current
+    const header = tableHeader.current
+    if (!expanded || !body || !header) return
+    body.replaceChildren(expanded.table)
+    body.focus({ preventScroll: true })
+    onTableScope({ header, body })
+    return () => onTableScope(null)
+  }, [expanded, onTableScope])
+
   useEffect(() => {
-    tableDialog.current?.close()
-  }, [tabId, visible, content])
+    setExpanded(null)
+  }, [tabId, visible, content, viewMode])
+
+  const closeTable = () => {
+    setExpanded(null)
+    setState({ findOpen: false })
+    const trigger = expanded?.trigger
+    requestAnimationFrame(() => trigger?.focus({ preventScroll: true }))
+  }
 
   const onLinkClick = (e: React.MouseEvent) => {
     const link = (e.target as Element).closest<HTMLAnchorElement>('a')
@@ -478,11 +504,11 @@ export function Preview({ visible }: { visible: boolean }) {
     const tabNow = activeTab()
     if (!tabNow) return
 
-    const expand = target.closest('.mf-table-expand')
+    const expand = target.closest<HTMLButtonElement>('.mf-table-expand')
     if (expand) {
       const table = expand.parentElement?.querySelector('.mf-table-scroll > table')
-      const view = tableView.current
-      if (table && view && tableDialog.current) {
+      const host = expand.closest<HTMLElement>('.main')
+      if (table && host) {
         // Keep the original in place for scroll sync and block editing.
         const copy = table.cloneNode(true) as HTMLTableElement
         copy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
@@ -495,9 +521,7 @@ export function Preview({ visible }: { visible: boolean }) {
           else if (units > 8) cell.classList.add('mf-table-medium')
           if (/^[a-zA-Z0-9._-]{1,16}$/.test(value)) cell.classList.add('mf-short-value')
         }
-        view.replaceChildren(copy)
-        tableDialog.current.showModal()
-        view.scrollTo(0, 0)
+        setExpanded({ host, table: copy, trigger: expand })
       }
       return
     }
@@ -721,30 +745,37 @@ export function Preview({ visible }: { visible: boolean }) {
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
       />
-      {createPortal(
-        <dialog
-          ref={tableDialog}
-          className="mf-table-dialog"
-          aria-label={t('table.expand')}
-          onClose={() => tableView.current?.replaceChildren()}
+      {expanded && createPortal(
+        <div
+          className="mf-table-layer"
           onClick={(e) => {
-            if (e.target === e.currentTarget) e.currentTarget.close()
+            if (e.target === e.currentTarget) closeTable()
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+            e.preventDefault()
+            if (getState().findOpen) {
+              setState({ findOpen: false })
+              tableView.current?.focus({ preventScroll: true })
+            } else closeTable()
           }}
         >
-          <header>
-            <button title={t('common.close')} aria-label={t('common.close')} onClick={() => tableDialog.current?.close()}>
-              <X size={18} />
-            </button>
-          </header>
-          <div
-            ref={tableView}
-            className="markdown-body"
-            tabIndex={0}
-            onClick={onLinkClick}
-            style={{ fontSize, fontFamily: fontFamily.trim() ? `${fontFamily}, var(--font-reading)` : undefined }}
-          />
-        </dialog>,
-        document.body
+          <dialog open className="mf-table-dialog" aria-label={t('table.expand')}>
+            <header ref={tableHeader}>
+              <button className="mf-table-close" title={t('common.close')} aria-label={t('common.close')} onClick={closeTable}>
+                <X size={18} />
+              </button>
+            </header>
+            <div
+              ref={tableView}
+              className="markdown-body"
+              tabIndex={0}
+              onClick={onLinkClick}
+              style={{ fontSize, fontFamily: fontFamily.trim() ? `${fontFamily}, var(--font-reading)` : undefined }}
+            />
+          </dialog>
+        </div>,
+        expanded.host
       )}
       {zoom !== 1 && (
         <div className="preview-zoom-badge">

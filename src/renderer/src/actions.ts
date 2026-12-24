@@ -1446,7 +1446,7 @@ function toggleFocusMode(): void {
 
 /** Find next / previous / replace / use-selection: editor when editing, else the preview find bar. */
 function runFind(cmd: 'find-next' | 'find-prev' | 'replace' | 'use-selection-find'): void {
-  const view = targetEditorView()
+  const view = document.querySelector('.mf-table-dialog[open]') ? null : targetEditorView()
   if (view) {
     if (cmd === 'use-selection-find') seedFindFromSelection(view)
     else editorCommand(cmd, view)
@@ -1461,7 +1461,8 @@ function runFind(cmd: 'find-next' | 'find-prev' | 'replace' | 'use-selection-fin
     setTimeout(() => editorBridge.view && openReplace(editorBridge.view), 60)
     return
   }
-  const sel = previewSelection()
+  // WebKit also exposes the selected query in the input as a window selection.
+  const sel = findContext() === 'preview' ? '' : previewSelection()
   if (cmd === 'use-selection-find') {
     if (sel) seedPreviewFind(sel)
     return
@@ -1598,7 +1599,7 @@ export function runMenuCommand(cmd: MenuCommand): void {
       const mode = activeViewMode(s)
       const editorVisible = isEditable(activeTab(s)) && mode !== 'preview'
       if (editorVisible && (editorBridge.hasFocus() || mode === 'edit')) editorBridge.openSearch()
-      else setState({ findOpen: true })
+      else seedPreviewFind('')
       return
     }
     case 'select-all':

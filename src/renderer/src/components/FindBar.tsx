@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, CaseSensitive, Regex, WholeWord, X } from 'lucide-react'
 import { useT } from '@/lib/i18n'
 import { findPattern, type FindOptions } from '@/lib/find'
 import { pulseRange } from '@/lib/findPulse'
 import { setState, useStore } from '@/store'
 
+export interface TableFindScope {
+  header: HTMLElement
+  body: HTMLElement
+}
+
 /** Find-in-page for the rendered preview, using the CSS Custom Highlight API. */
-export function FindBar() {
+export function FindBar({ table }: { table: TableFindScope | null }) {
+  const tableBody = table?.body
   const t = useT()
   const open = useStore((s) => s.findOpen)
   const [query, setQuery] = useState('')
@@ -32,24 +39,28 @@ export function FindBar() {
       return
     }
     CSS.highlights?.set('mf-find-current', new Highlight(r))
-    const scroller = document.querySelector<HTMLElement>('.preview-scroll')
+    const scroller = tableBody ?? document.querySelector<HTMLElement>('.preview-scroll')
     if (!scroller) return
     const rect = r.getBoundingClientRect()
     const box = scroller.getBoundingClientRect()
-    // Centre a match that is off screen or tucked under the find bar / window edge.
-    if (rect.top < box.top + 70 || rect.bottom > box.bottom - 40) {
-      scroller.scrollTop += rect.top - box.top - (box.height - rect.height) / 2
+    const inHeader = tableBody && r.startContainer.parentElement?.closest('thead')
+    const inset = tableBody ? (tableBody.querySelector('thead')?.offsetHeight ?? 0) : 70
+    if (!inHeader && (rect.top < box.top + inset || rect.bottom > box.bottom - 40)) {
+      scroller.scrollTop += rect.top - box.top - (box.height + inset - rect.height) / 2
+    }
+    if (tableBody && (rect.left < box.left || rect.right > box.left + scroller.clientWidth)) {
+      scroller.scrollLeft += rect.left - box.left - (scroller.clientWidth - rect.width) / 2
     }
     // While typing, wait for a pause; stepping zooms right away.
     if (pulseDelay) pulseTimer.current = window.setTimeout(() => pulseRange(r), pulseDelay)
     else pulseRange(r)
-  }, [])
+  }, [tableBody])
 
   const search = useCallback(
     (keepIndex = false) => {
       clear()
       ranges.current = []
-      const body = document.querySelector('.markdown-body')
+      const body = tableBody ?? document.querySelector('.preview-scroll .markdown-body')
       if (!body || !query) {
         setCount(0)
         return
@@ -86,25 +97,25 @@ export function FindBar() {
       setIndex(Math.max(0, next))
       reveal(Math.max(0, next), 260)
     },
-    [query, opts, index, reveal]
+    [query, opts, index, reveal, tableBody]
   )
 
   useEffect(() => {
-    if (open) {
-      setTimeout(() => {
-        inputRef.current?.focus()
-        inputRef.current?.select()
-      }, 0)
-    } else {
-      clear()
+    const focusTimer = window.setTimeout(() => {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    }, 0)
+    return () => {
+      clearTimeout(focusTimer)
       clearTimeout(pulseTimer.current)
+      clear()
     }
-  }, [open])
+  }, [table])
 
   useEffect(() => {
     if (open) search()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, opts, open])
+  }, [query, opts, open, tableBody])
 
   // ⌘E / ⌘G in reading mode seed the query with the selected text.
   useEffect(() => {
@@ -151,8 +162,18 @@ export function FindBar() {
 
   if (!open) return null
   const toggle = (k: keyof FindOptions) => setOpts((o) => ({ ...o, [k]: !o[k] }))
-  return (
-    <div className="findbar find-widget" onMouseDown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}>
+  const close = () => {
+    setState({ findOpen: false })
+    tableBody?.focus({ preventScroll: true })
+  }
+  const widget = (
+    <div
+      className="findbar find-widget"
+      onMouseDown={(e) => (e.target as HTMLElement).closest('button') && e.preventDefault()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing) close()
+      }}
+    >
       <div className="find-rows">
         <div className="find-row">
           <div className={`find-input-wrap${invalid ? ' invalid' : query && !count ? ' no-results' : ''}`}>
@@ -166,7 +187,6 @@ export function FindBar() {
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return
                 if (e.key === 'Enter') step(e.shiftKey ? -1 : 1)
-                else if (e.key === 'Escape') setState({ findOpen: false })
               }}
             />
             <span className="find-count">
@@ -188,11 +208,12 @@ export function FindBar() {
           <button className="find-btn" title={t('cmd.findNext')} onClick={() => step(1)}>
             <ArrowDown size={15} />
           </button>
-          <button className="find-btn" title={t('find.close')} onClick={() => setState({ findOpen: false })}>
+          <button className="find-btn" title={t('find.close')} onClick={close}>
             <X size={15} />
           </button>
         </div>
       </div>
     </div>
   )
+  return table ? createPortal(widget, table.header) : widget
 }

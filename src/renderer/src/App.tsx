@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { openPaths, updateSettings } from '@/actions'
 import { useT } from '@/lib/i18n'
 import { activeTab, activeViewMode, useStore } from '@/store'
@@ -6,7 +6,7 @@ import { Banner } from './components/Banner'
 import { BinaryViewer, LargeFileLoading } from './components/BinaryViewer'
 import { ContextMenuHost } from './components/ContextMenu'
 import { EditorPane, EditorToolbar } from './components/EditorPane'
-import { FindBar } from './components/FindBar'
+import { FindBar, type TableFindScope } from './components/FindBar'
 import { ImageViewer } from './components/ImageViewer'
 import { AboutDialog, Toasts } from './components/Overlays'
 import { ZoomViewer } from './components/ZoomViewer'
@@ -43,6 +43,7 @@ function Workspace() {
   const tab = useStore((s) => activeTab(s))
   const viewMode = useStore(activeViewMode)
   const splitRatio = useStore((s) => s.settings.splitRatio)
+  const [tableFindScope, setTableFindScope] = useState<TableFindScope | null>(null)
   const findOpen = useStore((s) => s.findOpen)
   const panesRef = useRef<HTMLDivElement>(null)
   const ratio = useRef(splitRatio)
@@ -75,7 +76,7 @@ function Workspace() {
   )
 
   return (
-    <div className="workspace">
+    <div className="workspace" inert={!!tableFindScope}>
       <Banner />
       {showEditor && kind === 'markdown' && <EditorToolbar />}
       <div className={`panes mode-${mode}`} ref={panesRef}>
@@ -88,8 +89,8 @@ function Workspace() {
         </div>
         {mode === 'split' && <div className="splitter" onPointerDown={onSplitDrag} />}
         <div className="pane pane-preview" style={{ display: showPreview ? undefined : 'none' }}>
-          <Preview visible={showPreview} />
-          {findOpen && showPreview && <FindBar />}
+          <Preview visible={showPreview} onTableScope={setTableFindScope} />
+          {findOpen && showPreview && <FindBar table={tableFindScope} />}
         </div>
         {mode === 'image' && <ImageViewer />}
         {mode === 'binary' && <BinaryViewer />}
