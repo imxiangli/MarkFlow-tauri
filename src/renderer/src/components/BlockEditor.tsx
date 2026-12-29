@@ -26,8 +26,6 @@ const inlineTheme = EditorView.theme({
 
 interface Props {
   initial: string
-  /** Character offset for the caret, or -1 for the end. */
-  cursor: number
   /** Called with the new text, or null to discard. */
   onDone: (text: string | null) => void
   /** Lets the owner read the current text (to commit when focus moves elsewhere). */
@@ -35,7 +33,7 @@ interface Props {
 }
 
 /** A small CodeMirror editor shown in place of one rendered block (reading-mode editing). */
-export function BlockEditor({ initial, cursor, onDone, textRef }: Props) {
+export function BlockEditor({ initial, onDone, textRef }: Props) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -55,7 +53,7 @@ export function BlockEditor({ initial, cursor, onDone, textRef }: Props) {
       parent: hostRef.current!,
       state: EditorState.create({
         doc: initial,
-        selection: EditorSelection.cursor(cursor < 0 || cursor > initial.length ? initial.length : cursor),
+        selection: EditorSelection.cursor(initial.length),
         extensions: [
           Prec.highest(
             keymap.of([

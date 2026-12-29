@@ -644,6 +644,48 @@
 .markdown-body .mf-block-editor-host {
   margin-bottom: 1em;
 }
+/* Text edited where it stands: same box and type as the rendered text, only faintly tinted. */
+.markdown-body .mf-inline-host {
+  display: inline-block;
+  width: 100%;
+  margin: 0;
+  vertical-align: top;
+  border-radius: 2px;
+  background: var(--accent-soft, rgba(61, 109, 242, 0.12));
+  box-shadow: 0 0 0 3px var(--accent-soft, rgba(61, 109, 242, 0.12));
+}
+.markdown-body .task-list-item-checkbox + .mf-inline-host {
+  width: calc(100% - 4px);
+}
+.markdown-body :is(td, th) > .mf-inline-host {
+  display: block;
+  width: auto;
+  /* WebKit otherwise gives the table a scrollbar for overflow that isn't there. */
+  overflow: clip;
+}
+.mf-inline-original {
+  display: none;
+}
+.mf-inline-sizer {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.mf-inline-editor {
+  display: block;
+  /* Room for sub-pixel rounding, so text that just fits doesn't wrap. */
+  margin-right: -1px;
+}
+:is(td, th) > .mf-inline-host > .mf-inline-editor {
+  margin-right: 0;
+}
+.markdown-body .mf-inline-editor a {
+  cursor: text;
+}
+.mf-inline-mark {
+  opacity: 0.45;
+}
 .mf-block-editor {
   border: 1.5px solid var(--accent);
   border-radius: 9px;

@@ -7,6 +7,7 @@ import { editorBridge } from '@/editor/bridge'
 import { toggleTaskInSource } from '@/editor/commands'
 import { appendBlock, blockRange, replaceLines, type BlockRange } from '@/lib/blocks'
 import { useT } from '@/lib/i18n'
+import { locateCell, locateInline } from '@/lib/inlineEdit'
 import { basename } from '@/lib/path'
 import {
   invalidateAnchors,
@@ -16,13 +17,14 @@ import {
   setDriver,
   setPreviewElements
 } from '@/lib/scrollSync'
-import { renderMarkdown } from '@/markdown/md'
+import { getMarkdown, renderMarkdown } from '@/markdown/md'
 import { ensureKatex, mathOrNull, needsMath } from '@/markdown/katexLazy'
 import { patchPreview, type SourceBlock } from '@/markdown/preview-dom'
 import type { DiagramContext } from '@/markdown/diagrams'
 import { activeTab, activeViewMode, getState, resolvedTheme, setState, toast, useStore } from '@/store'
 import type { TableFindScope } from './FindBar'
 import { BlockEditor } from './BlockEditor'
+import { InlineEditor, type InlineHint } from './InlineEditor'
 import { openContextMenu, type MenuItem } from './ContextMenu'
 import { clipboardKey, copyImage, revealLabel, spliceLines, tableItems } from '@/editor/contextMenu'
 import { parseTable, tableEnd } from '@/editor/table'
@@ -52,10 +54,11 @@ interface EditState {
   tabId: string
   range: BlockRange
   original: string
-  cursor: number
   append: boolean
   host: HTMLElement
   hidden: HTMLElement[]
+  /** Set when a single run of text is edited in place instead of a whole block. */
+  inline?: { text: string; wrap: (text: string) => string; hint: InlineHint; restore: () => void }
 }
 
 /** The top-level element (rendered block or its source view) that contains `node`. */
@@ -80,20 +83,6 @@ function assetPath(src: string): string | null {
   } catch {
     return null
   }
-}
-
-/** Best guess of where in the block source the user double-clicked. */
-function caretHint(source: string, x: number, y: number): number {
-  const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null }
-  const pos = doc.caretPositionFromPoint?.(x, y)
-  if (!pos || pos.offsetNode.nodeType !== Node.TEXT_NODE) return -1
-  const before = (pos.offsetNode.textContent ?? '').slice(0, pos.offset)
-  for (let len = Math.min(24, before.length); len >= 3; len--) {
-    const snippet = before.slice(-len)
-    const idx = source.indexOf(snippet)
-    if (idx >= 0) return idx + len
-  }
-  return -1
 }
 
 export function Preview({ visible, onTableScope }: {
@@ -310,8 +299,10 @@ export function Preview({ visible, onTableScope }: {
       editorText.current = () => ''
       ed.host.remove()
       ed.hidden.forEach((el) => el.style.removeProperty('display'))
+      ed.inline?.restore()
       setEditing(null)
-      if (text === null) return
+      if (text === null || text === ed.inline?.text) return
+      if (ed.inline) text = ed.inline.wrap(text)
       const current = getState().tabs.find((x) => x.id === ed.tabId)
       if (!current) return
       const source = editorBridge.getContent(ed.tabId) ?? current.content
@@ -366,7 +357,7 @@ export function Preview({ visible, onTableScope }: {
     return () => window.removeEventListener('pointerdown', onDown, true)
   }, [editing, finishEdit])
 
-  const startEdit = (start: number, hint?: { x: number; y: number }) => {
+  const startEdit = (start: number) => {
     const body = bodyRef.current
     const current = activeTab()
     if (!body || !current || current.kind !== 'markdown' || editingRef.current) return
@@ -382,9 +373,68 @@ export function Preview({ visible, onTableScope }: {
     host.className = 'mf-block-editor-host'
     hidden[0].before(host)
     hidden.forEach((el) => (el.style.display = 'none'))
-    const cursor = hint ? caretHint(original, hint.x, hint.y) : -1
     window.getSelection()?.removeAllRanges()
-    setEditing({ tabId: current.id, range, original, cursor, append: false, host, hidden })
+    setEditing({ tabId: current.id, range, original, append: false, host, hidden })
+  }
+
+  /** Edit the text under a double-click where it stands. Does nothing if that isn't possible. */
+  const startInlineEdit = (target: HTMLElement, x: number, y: number) => {
+    const body = bodyRef.current
+    const current = activeTab()
+    if (!body || !current || current.kind !== 'markdown' || editingRef.current) return
+    const el = target.closest<HTMLElement>('p, h1, h2, h3, h4, h5, h6, li, td, th, pre, dl, .mf-math-block, .mf-toc, .mf-block-source')
+    if (!el || !body.contains(el)) return
+    const cell = el instanceof HTMLTableCellElement
+    const lineAttr = (cell ? el.parentElement! : el).getAttribute('data-line')
+    if (lineAttr === null || !/^(P|H[1-6]|LI|TD|TH)$/.test(el.tagName)) return
+    const source = editorBridge.getContent(current.id) ?? current.content
+    // Line numbers on the page are only valid for the text it was rendered from.
+    if (rendered.current?.tabId !== current.id || rendered.current.content !== source) return
+
+    // The text itself: not the heading anchor, the task checkbox or nested blocks.
+    const nodes: ChildNode[] = []
+    for (const n of el.childNodes) {
+      if (n instanceof Element) {
+        if (!nodes.length && n.matches('.mf-anchor, input')) continue
+        if (n.matches('ul, ol, p, pre, div, blockquote, table, details, dl, hr, h1, h2, h3, h4, h5, h6')) break
+      }
+      nodes.push(n)
+    }
+    if (nodes.some((n) => n instanceof Element && (n.matches('img, video, audio, iframe') || n.querySelector('img, video, audio, iframe')))) return
+    if (!cell && !nodes.some((n) => n.textContent?.trim())) return
+
+    const lines = source.split('\n')
+    const line = Number(lineAttr)
+    const found = cell
+      ? locateCell(lines, line, el.cellIndex)
+      : locateInline(getMarkdown(locale).parse(source, {}), lines, el.tagName.toLowerCase(), line)
+    if (!found) return
+
+    const word = window.getSelection()?.toString() ?? ''
+    const host = document.createElement('span')
+    host.className = 'mf-block-editor-host mf-inline-host'
+    const original = document.createElement('span')
+    // In a cell the old text keeps holding the column open, so the table doesn't resize.
+    original.className = cell ? 'mf-inline-sizer' : 'mf-inline-original'
+    if (nodes.length) nodes[0].before(host)
+    else el.append(host)
+    host.after(original)
+    original.append(...nodes)
+    window.getSelection()?.removeAllRanges()
+    setEditing({
+      tabId: current.id,
+      range: found.range,
+      original: lines.slice(found.range.start, found.range.end).join('\n'),
+      append: false,
+      host,
+      hidden: [],
+      inline: {
+        text: found.text,
+        wrap: found.wrap,
+        hint: { x, y, word },
+        restore: () => original.replaceWith(...original.childNodes)
+      }
+    })
   }
 
   const startAppend = () => {
@@ -394,7 +444,7 @@ export function Preview({ visible, onTableScope }: {
     const host = document.createElement('div')
     host.className = 'mf-block-editor-host'
     body.appendChild(host)
-    setEditing({ tabId: current.id, range: { start: 0, end: 0 }, original: '', cursor: -1, append: true, host, hidden: [] })
+    setEditing({ tabId: current.id, range: { start: 0, end: 0 }, original: '', append: true, host, hidden: [] })
     requestAnimationFrame(() => host.scrollIntoView({ block: 'nearest' }))
   }
 
@@ -571,8 +621,7 @@ export function Preview({ visible, onTableScope }: {
       return
     }
     if (activeViewMode() !== 'preview' || !getState().settings.dblclickToEdit) return
-    const block = topBlockOf(target, bodyRef.current)
-    if (block) startEdit(blockStartOf(block), { x: e.clientX, y: e.clientY })
+    startInlineEdit(target, e.clientX, e.clientY)
   }
 
   const onContextMenu = (e: React.MouseEvent) => {
@@ -723,7 +772,7 @@ export function Preview({ visible, onTableScope }: {
 
   return (
     <div
-      className={`preview-scroll width-${width}${editing ? ' block-editing' : ''}`}
+      className={`preview-scroll width-${width}${editing && !editing.inline ? ' block-editing' : ''}`}
       ref={scrollRef}
       onScroll={onScroll}
       onPointerEnter={() => setDriver('preview')}
@@ -790,7 +839,7 @@ export function Preview({ visible, onTableScope }: {
           </button>
         </div>
       )}
-      {canEdit && !editing && (
+      {canEdit && (!editing || editing.inline) && (
         <div className="preview-add-wrap">
           <button className="preview-add-block" onClick={startAppend}>
             <Plus size={15} /> {t('block.add')}
@@ -799,13 +848,16 @@ export function Preview({ visible, onTableScope }: {
       )}
       {editing &&
         createPortal(
-          <BlockEditor
-            key={`${editing.tabId}:${editing.range.start}:${editing.append}`}
-            initial={editing.original}
-            cursor={editing.cursor}
-            onDone={finishEdit}
-            textRef={editorText}
-          />,
+          editing.inline ? (
+            <InlineEditor initial={editing.inline.text} hint={editing.inline.hint} onDone={finishEdit} textRef={editorText} />
+          ) : (
+            <BlockEditor
+              key={`${editing.tabId}:${editing.range.start}:${editing.append}`}
+              initial={editing.original}
+              onDone={finishEdit}
+              textRef={editorText}
+            />
+          ),
           editing.host
         )}
     </div>

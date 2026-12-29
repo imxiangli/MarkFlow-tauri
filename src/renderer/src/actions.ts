@@ -1527,7 +1527,7 @@ export function runMenuCommand(cmd: MenuCommand): void {
     const view = targetEditorView()
     if (!view) return
     // ⌘↩ (insert line after) finishes an inline block edit instead.
-    if (cmd === 'insert-line-after' && view.dom.closest('.mf-block-editor')) {
+    if (cmd === 'insert-line-after' && view.dom.closest('.mf-block-editor-host')) {
       view.dom.dispatchEvent(new Event('mf-block-finish'))
       return
     }

@@ -27,7 +27,7 @@ const TEXT = {
       '- **组合键**：`⌘K` / `Ctrl+K` 是组合键前缀。先按 `⌘K`，状态提示出现后再按第二个键（例如 `⌘K ⌘U` 转为大写）。2.5 秒内未按第二个键或按 Esc 会取消。',
       '- **命令面板**：`⇧⌘P` / `Ctrl+Shift+P` 可按名称搜索并执行所有命令，每条命令右侧都显示它的快捷键。',
       '- **Goto Anything**（`⌘P` / `Ctrl+P`）：直接输入文件名打开文件；`文件名:行号` 打开并跳到该行，`文件名@标题` 跳到该文件的标题；以 `:` 开头跳到当前文档的行，`@` 跳到当前文档的标题，`#` 搜索文件夹内所有文档的标题，`>` 执行命令。',
-      '- 编辑类命令作用于当前获得焦点的编辑器，包括阅读模式下双击打开的块编辑器；书签、查找下一个、跳回等在阅读模式下同样可用。',
+      '- 编辑类命令作用于当前获得焦点的编辑器，包括阅读模式下双击文字后的原地编辑和右键打开的块编辑器；书签、查找下一个、跳回等在阅读模式下同样可用。',
       '- 与 Sublime 不同的几处：插入链接为 `⌥⌘K`（`⌘K` 让给组合键）；macOS 上 `⌘1–9` 切换标签页，标题改为 `⌃⌘1–6`；阅读 / 编辑切换为 `⌥⌘E`（`⌘E` 为“用所选内容查找”）；`⌘R` 跳转到标题。'
     ],
     command: '命令',
@@ -47,7 +47,7 @@ const TEXT = {
       '- **Chords**: `⌘K` / `Ctrl+K` is a chord prefix. Press `⌘K`, then the second key when the hint appears (e.g. `⌘K ⌘U` for upper case). Esc or 2.5 seconds without a key cancels.',
       '- **Command palette**: `⇧⌘P` / `Ctrl+Shift+P` runs any command by name and shows its shortcut.',
       '- **Goto Anything** (`⌘P` / `Ctrl+P`): type a file name to open it; `file:line` opens it at a line and `file@heading` at a heading. Start with `:` for a line in the current document, `@` for a heading in it, `#` for headings across the folder and `>` for commands.',
-      '- Editing commands act on the focused editor, including the block editor opened by double-clicking in reading mode. Bookmarks, find next and jump back also work in reading mode.',
+      '- Editing commands act on the focused editor, including in-place editing (double-click text) and the block editor (right-click) in reading mode. Bookmarks, find next and jump back also work in reading mode.',
       '- Differences from Sublime: insert link is `⌥⌘K` (`⌘K` is the chord prefix); on macOS `⌘1–9` switch tabs and headings are `⌃⌘1–6`; reading / editing toggle is `⌥⌘E` (`⌘E` is “use selection for find”); `⌘R` goes to a heading.'
     ],
     command: 'Command',

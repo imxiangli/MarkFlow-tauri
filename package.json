@@ -23,6 +23,7 @@
     "test:paste": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/paste.test.ts",
     "test:largefile": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/largefile.test.ts",
     "test:type": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/contentType.test.ts",
+    "test:inline": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/inlineEdit.test.ts",
     "test:table": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/table.test.ts"
   },
   "dependencies": {
